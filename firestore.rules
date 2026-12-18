@@ -1,8 +1,136 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function own(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function registrationPath(uid) {
+      return /databases/$(database)/documents/registration_requests/$(uid);
+    }
+
+    // Privileged identity must be provisioned by a trusted administrator,
+    // independently of legacy profile data and client-supplied email.
+    function admin() {
+      return signedIn()
+        && request.auth.token.get('azs_admin', false) == true
+        && request.auth.token.get('email_verified', false) == true
+        && exists(userPath(request.auth.uid))
+        && get(userPath(request.auth.uid)).data.role == 'admin'
+        && get(userPath(request.auth.uid)).data.status == 'approved';
+    }
+
+    function validIdentity(data) {
+      return data.email is string
+        && data.email == request.auth.token.get('email', '')
+        && data.email.size() > 0 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() <= 200
+        && data.createdAt == request.time
+        && data.reviewedAt == null && data.reviewedBy == null;
+    }
+
+    function validNewProfile(uid) {
+      let data = request.resource.data;
+      let registration = getAfter(registrationPath(uid)).data;
+      return data.keys().hasOnly([
+          'email', 'displayName', 'role', 'status', 'createdAt',
+          'reviewedAt', 'reviewedBy'
+        ])
+        && validIdentity(data)
+        && data.role == 'specialist' && data.status == 'pending'
+        && registration.email == data.email
+        && registration.requestedRole == 'specialist'
+        && registration.status == 'pending';
+    }
+
+    function validNewRegistration(uid) {
+      let data = request.resource.data;
+      let profile = getAfter(userPath(uid)).data;
+      return data.keys().hasOnly([
+          'email', 'displayName', 'requestedRole', 'status', 'createdAt',
+          'reviewedAt', 'reviewedBy', 'reviewNote'
+        ])
+        && validIdentity(data)
+        && data.reviewNote == null
+        && data.requestedRole == 'specialist' && data.status == 'pending'
+        && profile.email == data.email
+        && profile.role == 'specialist' && profile.status == 'pending';
+    }
+
+    function validReview(data) {
+      return data.reviewedBy == request.auth.uid
+        && data.reviewedAt == request.time
+        && data.status in ['approved', 'rejected'];
+    }
+
+    function matchingRegistrationReview(uid, data) {
+      let registration = getAfter(registrationPath(uid)).data;
+      return registration.status == data.status
+        && registration.reviewedBy == data.reviewedBy
+        && registration.reviewedAt == data.reviewedAt
+        && registration.requestedRole == data.role;
+    }
+
+    function validProfileUpdate(uid) {
+      let data = request.resource.data;
+      return data.diff(resource.data).affectedKeys().hasOnly([
+          'role', 'status', 'reviewedAt', 'reviewedBy'
+        ])
+        && data.role in ['specialist', 'manager', 'admin']
+        && validReview(data)
+        && (
+          (resource.data.status == 'pending'
+            && (data.status != 'rejected' || data.role == resource.data.role)
+            && matchingRegistrationReview(uid, data))
+          || (resource.data.status == 'approved' && data.status == 'approved')
+        );
+    }
+
+    function validRegistrationReview(uid) {
+      let data = request.resource.data;
+      let profile = getAfter(userPath(uid)).data;
+      return resource.data.status == 'pending'
+        && data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'requestedRole', 'reviewedAt', 'reviewedBy', 'reviewNote'
+        ])
+        && validReview(data)
+        && (data.get('reviewNote', null) == null
+          || (data.reviewNote is string && data.reviewNote.size() <= 1000))
+        && profile.status == data.status
+        && profile.role == data.requestedRole
+        && profile.reviewedBy == data.reviewedBy
+        && profile.reviewedAt == data.reviewedAt;
+    }
+
+    match /users/{uid} {
+      allow get: if own(uid) || admin();
+      allow list: if admin();
+      allow create: if own(uid) && validNewProfile(uid);
+      allow update: if admin() && !own(uid) && validProfileUpdate(uid);
+      allow delete: if false;
+    }
+
+    match /registration_requests/{uid} {
+      allow get: if own(uid) || admin();
+      allow list: if admin();
+      allow create: if own(uid) && validNewRegistration(uid);
+      allow update: if admin() && !own(uid) && validRegistrationReview(uid);
+      allow delete: if false;
+    }
+
+    // Transitional containment: no operational collection has a trusted
+    // organizational scope yet. Enable access only with the scoped API
+    // or a separately reviewed, server-enforced scoped data model.
     match /{document=**} {
-      allow read, write: if request.auth != null;
+      allow read, write: if false;
     }
   }
 }
