@@ -25,6 +25,7 @@ class AzsApp extends ConsumerWidget {
       theme: AppTheme.dark,
       home: auth.when(
         skipLoadingOnRefresh: false,
+      skipLoadingOnReload: false,
         data: (user) {
           if (user == null) return const LoginPage();
           return _AuthenticatedHome(userId: user.id);
