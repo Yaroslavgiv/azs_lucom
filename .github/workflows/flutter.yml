@@ -45,7 +45,12 @@ jobs:
         run: flutter pub get
 
       - name: Verify formatting
-        run: dart format --output=none --set-exit-if-changed lib test packages
+        id: format
+        continue-on-error: true
+        run: |
+          dart format lib test packages
+          git diff -- lib test packages
+          git diff --exit-code -- lib test packages
 
       - name: Analyze
         run: flutter analyze --fatal-infos
@@ -55,3 +60,7 @@ jobs:
 
       - name: Build Android debug APK
         run: flutter build apk --debug
+
+      - name: Enforce formatting gate
+        if: ${{ always() && steps.format.outcome == 'failure' }}
+        run: exit 1
