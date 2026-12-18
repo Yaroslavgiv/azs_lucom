@@ -33,7 +33,10 @@ class _ManagerAdminPageState extends ConsumerState<ManagerAdminPage>
     required AppRole role,
   }) async {
     final reviewer = ref.read(currentUserProfileProvider).valueOrNull;
-    if (reviewer == null) return;
+    if (reviewer == null ||
+        ref.read(trustedAdminProvider).asData?.value != true) {
+      return;
+    }
     setState(() => _busy = true);
     try {
       await ref
@@ -65,7 +68,10 @@ class _ManagerAdminPageState extends ConsumerState<ManagerAdminPage>
 
   Future<void> _reject(RegistrationRequest request) async {
     final reviewer = ref.read(currentUserProfileProvider).valueOrNull;
-    if (reviewer == null) return;
+    if (reviewer == null ||
+        ref.read(trustedAdminProvider).asData?.value != true) {
+      return;
+    }
     setState(() => _busy = true);
     try {
       await ref
@@ -92,7 +98,10 @@ class _ManagerAdminPageState extends ConsumerState<ManagerAdminPage>
 
   Future<void> _changeRole(UserProfile user, AppRole role) async {
     final reviewer = ref.read(currentUserProfileProvider).valueOrNull;
-    if (reviewer == null) return;
+    if (reviewer == null ||
+        ref.read(trustedAdminProvider).asData?.value != true) {
+      return;
+    }
     if (user.id == reviewer.id) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Нельзя изменить собственную роль здесь')),
@@ -176,6 +185,9 @@ class _ManagerAdminPageState extends ConsumerState<ManagerAdminPage>
 
   @override
   Widget build(BuildContext context) {
+    if (ref.watch(trustedAdminProvider).asData?.value != true) {
+      return const Center(child: Text('Доступ не подтверждён'));
+    }
     final profile = ref.watch(currentUserProfileProvider).valueOrNull;
     final pending = ref.watch(pendingRegistrationRequestsProvider);
     final users = ref.watch(managedUsersProvider);
@@ -284,10 +296,10 @@ class _PendingRequestsTab extends StatelessWidget {
   Widget build(BuildContext context) {
     return asyncRequests.when(
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (error, _) => Center(
+      error: (_, _) => const Center(
         child: Text(
-          'Не удалось загрузить заявки: $error',
-          style: const TextStyle(color: AppColors.error),
+          'Не удалось загрузить заявки',
+          style: TextStyle(color: AppColors.error),
         ),
       ),
       data: (items) {
@@ -368,10 +380,10 @@ class _UsersTab extends StatelessWidget {
   Widget build(BuildContext context) {
     return asyncUsers.when(
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (error, _) => Center(
+      error: (_, _) => const Center(
         child: Text(
-          'Не удалось загрузить пользователей: $error',
-          style: const TextStyle(color: AppColors.error),
+          'Не удалось загрузить пользователей',
+          style: TextStyle(color: AppColors.error),
         ),
       ),
       data: (items) {
@@ -401,7 +413,7 @@ class _UsersTab extends StatelessWidget {
                 isThreeLine: true,
                 trailing: IconButton(
                   tooltip: 'Изменить роль',
-                  onPressed: () => onChangeRole(user),
+                  onPressed: user.isApproved ? () => onChangeRole(user) : null,
                   icon: const Icon(Icons.manage_accounts_outlined),
                 ),
               ),
