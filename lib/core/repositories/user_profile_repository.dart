@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 
-import '../constants.dart';
 import '../models/app_role.dart';
 import '../models/registration_request.dart';
 import '../models/user_profile.dart';
@@ -21,155 +20,21 @@ class UserProfileRepository {
   CollectionReference<Map<String, dynamic>> get _requests =>
       _firestore.collection('registration_requests');
 
-  /// Ensures a profile exists, then listens for remote updates.
-  /// Always emits at least one value (offline fallback if needed).
-  Stream<UserProfile?> watchEnsuredProfile({
-    required String userId,
-    required String email,
-    String displayName = '',
-  }) async* {
-    final ensured = await ensureProfile(
-      userId: userId,
-      email: email,
-      displayName: displayName,
-    );
-    yield ensured;
-
-    yield* _users
-        .doc(userId)
-        .snapshots()
-        .map((snapshot) {
-          final data = snapshot.data();
-          if (!snapshot.exists || data == null) return null;
-          return UserProfile.fromFirestore(snapshot.id, data);
-        })
-        .where((profile) => profile != null)
-        .handleError((_, _) {});
-  }
-
+  /// Only server-confirmed snapshots may authorize a session.
   Stream<UserProfile?> watchProfile(String userId) {
-    return _users.doc(userId).snapshots().map((snapshot) {
-      final data = snapshot.data();
-      if (!snapshot.exists || data == null) return null;
-      return UserProfile.fromFirestore(snapshot.id, data);
-    });
-  }
-
-  Future<UserProfile?> getProfile(String userId) async {
-    try {
-      final cached = await _users
-          .doc(userId)
-          .get(const GetOptions(source: Source.cache));
-      final cachedData = cached.data();
-      if (cached.exists && cachedData != null) {
-        return UserProfile.fromFirestore(cached.id, cachedData);
-      }
-    } catch (_) {
-      // Cache miss / unavailable — fall through to server.
-    }
-
-    try {
-      final snapshot = await _users.doc(userId).get().timeout(firestoreTimeout);
-      final data = snapshot.data();
-      if (!snapshot.exists || data == null) return null;
-      return UserProfile.fromFirestore(snapshot.id, data);
-    } on TimeoutException {
-      return null;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  /// Creates or upgrades profile. Manager bootstrap email is always approved.
-  /// On Firestore timeout/offline — returns a local fallback so the app can open.
-  Future<UserProfile> ensureProfile({
-    required String userId,
-    required String email,
-    String displayName = '',
-  }) async {
-    try {
-      return await _ensureProfileRemote(
-        userId: userId,
-        email: email,
-        displayName: displayName,
-      );
-    } on TimeoutException {
-      return offlineFallbackProfile(
-        userId: userId,
-        email: email,
-        displayName: displayName,
-      );
-    } catch (_) {
-      return offlineFallbackProfile(
-        userId: userId,
-        email: email,
-        displayName: displayName,
-      );
-    }
-  }
-
-  Future<UserProfile> _ensureProfileRemote({
-    required String userId,
-    required String email,
-    String displayName = '',
-  }) async {
-    final existing = await getProfile(userId);
-    final normalizedEmail = email.trim();
-    final isManager = isManagerBootstrapEmail(normalizedEmail);
-
-    if (existing != null) {
-      if (isManager &&
-          (existing.role != AppRole.manager ||
-              existing.status != AccountStatus.approved)) {
-        final upgraded = existing.copyWith(
-          role: AppRole.manager,
-          status: AccountStatus.approved,
-          displayName: existing.displayName.isEmpty
-              ? (displayName.isEmpty ? 'Руководитель' : displayName)
-              : existing.displayName,
-        );
-        await _users
-            .doc(userId)
-            .set(upgraded.toFirestore(), SetOptions(merge: true))
-            .timeout(firestoreTimeout);
-        return upgraded;
-      }
-      return existing;
-    }
-
-    final profile = UserProfile(
-      id: userId,
-      email: normalizedEmail,
-      displayName: displayName.trim().isEmpty
-          ? (isManager ? 'Руководитель' : normalizedEmail)
-          : displayName.trim(),
-      role: isManager ? AppRole.manager : AppRole.specialist,
-      status: isManager ? AccountStatus.approved : AccountStatus.pending,
-      createdAt: DateTime.now().toUtc(),
-    );
-    await _users.doc(userId).set(profile.toFirestore()).timeout(firestoreTimeout);
-    return profile;
-  }
-
-  /// Local profile when Firestore is unreachable (emulator GMS / no network).
-  static UserProfile offlineFallbackProfile({
-    required String userId,
-    required String email,
-    String displayName = '',
-  }) {
-    final normalizedEmail = email.trim();
-    final isManager = isManagerBootstrapEmail(normalizedEmail);
-    final name = displayName.trim();
-    return UserProfile(
-      id: userId,
-      email: normalizedEmail,
-      displayName: name.isEmpty
-          ? (isManager ? 'Руководитель' : normalizedEmail)
-          : name,
-      role: isManager ? AppRole.manager : AppRole.specialist,
-      status: isManager ? AccountStatus.approved : AccountStatus.pending,
-      createdAt: DateTime.now().toUtc(),
-    );
+    return _users
+        .doc(userId)
+        .snapshots(includeMetadataChanges: true)
+        .map((snapshot) {
+          if (snapshot.metadata.isFromCache ||
+              snapshot.metadata.hasPendingWrites) {
+            return null;
+          }
+          final data = snapshot.data();
+          return data == null
+              ? null
+              : UserProfile.fromFirestore(snapshot.id, data);
+        });
   }
 
   Future<void> submitRegistrationRequest({
@@ -177,34 +42,57 @@ class UserProfileRepository {
     required String email,
     required String displayName,
   }) async {
-    final now = DateTime.now().toUtc();
-    final profile = UserProfile(
-      id: userId,
-      email: email.trim(),
-      displayName: displayName.trim(),
-      role: AppRole.specialist,
-      status: AccountStatus.pending,
-      createdAt: now,
-    );
-    final request = RegistrationRequest(
-      id: userId,
-      email: email.trim(),
-      displayName: displayName.trim(),
-      status: AccountStatus.pending,
-      requestedRole: AppRole.specialist,
-      createdAt: now,
-    );
-    final batch = _firestore.batch();
-    batch.set(_users.doc(userId), profile.toFirestore());
-    batch.set(_requests.doc(userId), request.toFirestore());
-    await batch.commit().timeout(firestoreTimeout);
+    final userRef = _users.doc(userId);
+    final requestRef = _requests.doc(userId);
+    final name = displayName.trim();
+    await _firestore.runTransaction((transaction) async {
+      final profile = await transaction.get(userRef);
+      final registration = await transaction.get(requestRef);
+      if (profile.exists && registration.exists) return;
+      if (profile.exists) {
+        final data = profile.data()!;
+        if (data['status'] != AccountStatus.pending.id ||
+            data['role'] != AppRole.specialist.id ||
+            data['email'] != email) {
+          return;
+        }
+      }
+      if (registration.exists && !profile.exists) {
+        throw StateError('Registration requires administrator review');
+      }
+      final identity = <String, Object?>{
+        'email': email,
+        'displayName': name.isEmpty ? email : name,
+        'status': AccountStatus.pending.id,
+        'createdAt': FieldValue.serverTimestamp(),
+        'reviewedAt': null,
+        'reviewedBy': null,
+      };
+      if (!profile.exists) {
+        transaction.set(userRef, {
+          ...identity,
+          'role': AppRole.specialist.id,
+        });
+      }
+      if (!registration.exists) {
+        transaction.set(requestRef, {
+          ...identity,
+          'requestedRole': AppRole.specialist.id,
+          'reviewNote': null,
+        });
+      }
+    }).timeout(firestoreTimeout);
   }
 
   Stream<List<RegistrationRequest>> watchPendingRequests() {
     return _requests
         .where('status', isEqualTo: AccountStatus.pending.id)
-        .snapshots()
+        .snapshots(includeMetadataChanges: true)
         .map((snapshot) {
+          if (snapshot.metadata.isFromCache ||
+              snapshot.metadata.hasPendingWrites) {
+            return <RegistrationRequest>[];
+          }
           final items = snapshot.docs
               .map((doc) => RegistrationRequest.fromFirestore(doc.id, doc.data()))
               .toList();
@@ -218,7 +106,10 @@ class UserProfileRepository {
   }
 
   Stream<List<UserProfile>> watchAllUsers() {
-    return _users.snapshots().map((snapshot) {
+    return _users.snapshots(includeMetadataChanges: true).map((snapshot) {
+      if (snapshot.metadata.isFromCache || snapshot.metadata.hasPendingWrites) {
+        return <UserProfile>[];
+      }
       final items = snapshot.docs
           .map((doc) => UserProfile.fromFirestore(doc.id, doc.data()))
           .toList();
@@ -232,7 +123,7 @@ class UserProfileRepository {
     required AppRole role,
     required String reviewerId,
   }) async {
-    final now = DateTime.now().toUtc().toIso8601String();
+    final now = FieldValue.serverTimestamp();
     final batch = _firestore.batch();
     batch.set(_users.doc(userId), {
       'role': role.id,
@@ -254,7 +145,7 @@ class UserProfileRepository {
     required String reviewerId,
     String? note,
   }) async {
-    final now = DateTime.now().toUtc().toIso8601String();
+    final now = FieldValue.serverTimestamp();
     final batch = _firestore.batch();
     batch.set(_users.doc(userId), {
       'status': AccountStatus.rejected.id,
@@ -278,7 +169,7 @@ class UserProfileRepository {
     await _users.doc(userId).set({
       'role': role.id,
       'status': AccountStatus.approved.id,
-      'reviewedAt': DateTime.now().toUtc().toIso8601String(),
+      'reviewedAt': FieldValue.serverTimestamp(),
       'reviewedBy': reviewerId,
     }, SetOptions(merge: true)).timeout(firestoreTimeout);
   }
