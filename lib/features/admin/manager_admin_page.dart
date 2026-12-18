@@ -32,7 +32,7 @@ class _ManagerAdminPageState extends ConsumerState<ManagerAdminPage>
     RegistrationRequest request, {
     required AppRole role,
   }) async {
-    final reviewer = ref.read(currentUserProfileProvider).valueOrNull;
+    final reviewer = ref.read(currentUserProfileProvider).asData?.value;
     if (reviewer == null ||
         ref.read(trustedAdminProvider).asData?.value != true) {
       return;
@@ -67,7 +67,7 @@ class _ManagerAdminPageState extends ConsumerState<ManagerAdminPage>
   }
 
   Future<void> _reject(RegistrationRequest request) async {
-    final reviewer = ref.read(currentUserProfileProvider).valueOrNull;
+    final reviewer = ref.read(currentUserProfileProvider).asData?.value;
     if (reviewer == null ||
         ref.read(trustedAdminProvider).asData?.value != true) {
       return;
@@ -97,7 +97,7 @@ class _ManagerAdminPageState extends ConsumerState<ManagerAdminPage>
   }
 
   Future<void> _changeRole(UserProfile user, AppRole role) async {
-    final reviewer = ref.read(currentUserProfileProvider).valueOrNull;
+    final reviewer = ref.read(currentUserProfileProvider).asData?.value;
     if (reviewer == null ||
         ref.read(trustedAdminProvider).asData?.value != true) {
       return;
@@ -188,7 +188,7 @@ class _ManagerAdminPageState extends ConsumerState<ManagerAdminPage>
     if (ref.watch(trustedAdminProvider).asData?.value != true) {
       return const Center(child: Text('Доступ не подтверждён'));
     }
-    final profile = ref.watch(currentUserProfileProvider).valueOrNull;
+    final profile = ref.watch(currentUserProfileProvider).asData?.value;
     final pending = ref.watch(pendingRegistrationRequestsProvider);
     final users = ref.watch(managedUsersProvider);
 
