@@ -1,4 +1,3 @@
-import 'package:azs_app/core/constants.dart';
 import 'package:azs_app/core/models/app_role.dart';
 import 'package:azs_app/core/repositories/auth_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -72,13 +71,8 @@ void main() {
   });
 
   group('roles', () {
-    test('manager bootstrap email is recognized case-insensitively', () {
-      expect(isManagerBootstrapEmail('Dom-Tuap@Yandex.ru'), isTrue);
-      expect(isManagerBootstrapEmail('other@example.com'), isFalse);
-    });
-
-    test('manager and admin can manage users', () {
-      expect(AppRole.manager.canManageUsers, isTrue);
+    test('only admin can manage users', () {
+      expect(AppRole.manager.canManageUsers, isFalse);
       expect(AppRole.admin.canManageUsers, isTrue);
       expect(AppRole.specialist.canManageUsers, isFalse);
     });
