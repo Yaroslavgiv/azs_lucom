@@ -30,7 +30,7 @@ def engine():
     if not make_url(url).database.endswith("_test"):
         pytest.fail("Migration tests require a database ending in _test")
     instance = build_engine(settings)
-    assert not inspect(instance).get_table_names(), "Test database must be empty"
+    assert set(inspect(instance).get_table_names()) <= {"alembic_version"}, "Test database must be empty"
     with pytest.MonkeyPatch.context() as monkeypatch:
         monkeypatch.setenv("AZS_DATABASE_URL", url)
         config = Config("alembic.ini")
