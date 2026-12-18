@@ -23,36 +23,50 @@ final authStateProvider = StreamProvider<AuthUser?>((ref) {
   return ref.watch(authRepositoryProvider).authStateChanges();
 });
 
-final currentUserProfileProvider = StreamProvider<UserProfile?>((ref) {
-  final auth = ref.watch(authStateProvider);
-  return auth.when(
-    data: (user) {
-      if (user == null) {
-        return Stream<UserProfile?>.value(null);
-      }
-      final profiles = ref.watch(userProfileRepositoryProvider);
-      return profiles.watchEnsuredProfile(
-        userId: user.id,
-        email: user.email,
-      );
-    },
-    loading: () => Stream<UserProfile?>.value(null),
-    error: (_, _) => Stream<UserProfile?>.value(null),
-  );
+final currentUserProfileProvider = StreamProvider.autoDispose<UserProfile?>((
+  ref,
+) {
+  final user = ref.watch(authStateProvider).asData?.value;
+  if (user == null) return Stream<UserProfile?>.value(null);
+  return ref.watch(userProfileRepositoryProvider).watchProfile(user.id);
+});
+
+/// The profile alone is not proof of privileged identity: existing profile
+/// records predate the restricted rules. The backend enforces this again.
+final trustedAdminProvider = FutureProvider.autoDispose<bool>((ref) async {
+  final identity = ref.watch(authStateProvider).asData?.value;
+  final profile = ref.watch(currentUserProfileProvider).asData?.value;
+  final user = FirebaseAuth.instance.currentUser;
+  if (identity == null ||
+      user == null ||
+      user.uid != identity.id ||
+      profile == null ||
+      profile.id != identity.id ||
+      !profile.canManageUsers) {
+    return false;
+  }
+  try {
+    final token = await user.getIdTokenResult();
+    return FirebaseAuth.instance.currentUser?.uid == identity.id &&
+        token.claims?['azs_admin'] == true &&
+        token.claims?['email_verified'] == true;
+  } catch (_) {
+    return false;
+  }
 });
 
 final pendingRegistrationRequestsProvider =
-    StreamProvider<List<RegistrationRequest>>((ref) {
-      final profile = ref.watch(currentUserProfileProvider).valueOrNull;
-      if (profile == null || !profile.canManageUsers) {
+    StreamProvider.autoDispose<List<RegistrationRequest>>((ref) {
+      if (ref.watch(trustedAdminProvider).asData?.value != true) {
         return Stream.value(const <RegistrationRequest>[]);
       }
       return ref.watch(userProfileRepositoryProvider).watchPendingRequests();
     });
 
-final managedUsersProvider = StreamProvider<List<UserProfile>>((ref) {
-  final profile = ref.watch(currentUserProfileProvider).valueOrNull;
-  if (profile == null || !profile.canManageUsers) {
+final managedUsersProvider = StreamProvider.autoDispose<List<UserProfile>>((
+  ref,
+) {
+  if (ref.watch(trustedAdminProvider).asData?.value != true) {
     return Stream.value(const <UserProfile>[]);
   }
   return ref.watch(userProfileRepositoryProvider).watchAllUsers();
