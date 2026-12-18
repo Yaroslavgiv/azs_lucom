@@ -1,6 +1,5 @@
 import 'package:firebase_auth/firebase_auth.dart';
 
-import '../constants.dart';
 import '../models/auth_user.dart';
 import 'user_profile_repository.dart';
 
@@ -11,7 +10,7 @@ abstract interface class AuthRepository {
 
   Future<void> signIn({required String email, required String password});
 
-  /// Manager bootstrap may register directly. Specialists create a pending request.
+  /// New accounts create a pending registration request.
   Future<void> register({
     required String email,
     required String password,
@@ -29,7 +28,7 @@ class FirebaseAuthRepository implements AuthRepository {
 
   @override
   Stream<AuthUser?> authStateChanges() {
-    return _firebaseAuth.authStateChanges().map(_mapUser);
+    return _firebaseAuth.idTokenChanges().map(_mapUser);
   }
 
   @override
@@ -45,9 +44,10 @@ class FirebaseAuthRepository implements AuthRepository {
     );
     final user = _firebaseAuth.currentUser;
     if (user != null) {
-      await _profiles.ensureProfile(
+      await _profiles.submitRegistrationRequest(
         userId: user.uid,
         email: user.email ?? email,
+        displayName: user.displayName ?? '',
       );
     }
   }
@@ -77,23 +77,14 @@ class FirebaseAuthRepository implements AuthRepository {
       await user.updateDisplayName(trimmedName);
     }
 
-    if (isManagerBootstrapEmail(trimmedEmail)) {
-      await _profiles.ensureProfile(
-        userId: user.uid,
-        email: trimmedEmail,
-        displayName: trimmedName,
-      );
-      return;
-    }
-
     await _profiles.submitRegistrationRequest(
       userId: user.uid,
-      email: trimmedEmail,
+      email: user.email ?? trimmedEmail,
       displayName: trimmedName,
     );
     await _firebaseAuth.signOut();
     throw const RegistrationPendingFailure(
-      'Заявка на регистрацию отправлена. Доступ откроется после одобрения руководителем.',
+      'Заявка на регистрацию отправлена. Доступ откроется после одобрения администратором.',
     );
   }
 
