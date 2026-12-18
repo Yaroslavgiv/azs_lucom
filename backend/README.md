@@ -10,7 +10,7 @@
 - azs/presentation — HTTP, DTO и безопасные ошибки.
 - azs/main.py — composition root и жизненный цикл приложения.
 
-В будущих модулях доменные порты репозиториев и Unit of Work будут реализованы инфраструктурными адаптерами; SQLAlchemy Session не передавать в domain/application. Миграции и бизнес-схема относятся к #12; Alembic включён в зависимости, но миграций пока нет. Не запускать create_all в production.
+В будущих модулях доменные порты репозиториев и Unit of Work будут реализованы инфраструктурными адаптерами; SQLAlchemy Session не передавать в domain/application. Модели и начальная миграция добавлены в #12; см. [модель данных](docs/database.md). Не запускать create_all из приложения в production.
 
 ## Локальный запуск
 
@@ -20,7 +20,9 @@
 cd backend
 cp .env.example .env
 # Заменить оба placeholder локальным паролем; URL-encode в AZS_DATABASE_URL.
-docker compose up --build -d
+docker compose up --build -d db
+docker compose run --rm api alembic upgrade head
+docker compose up -d api
 docker compose ps
 curl -f http://127.0.0.1:8000/api/v1/health/live
 curl -f http://127.0.0.1:8000/api/v1/health/ready
@@ -52,4 +54,4 @@ pytest
 
 ## Следующие задачи
 
-#7–9 — согласовать контракты и инфраструктуру; #12 — модели, Alembic и миграции; #13–15 — identity, RBAC, scopes и закрепления; #20–27 — бизнес-правила и синхронизация; #32–35 — backup, мониторинг и испытания. Клиенты Flutter пока не переведены на API. Issue #11 остаётся открытым до интеграции клиента, согласования и проверки серверной среды.
+#7–9 — согласовать контракты и инфраструктуру; #12 — согласование модели и миграция legacy SQLite; #13–15 — identity, RBAC, scopes и закрепления; #20–27 — бизнес-правила и синхронизация; #32–35 — backup, мониторинг и испытания. Клиенты Flutter пока не переведены на API. Issue #11 остаётся открытым до интеграции клиента, согласования и проверки серверной среды.
