@@ -4,6 +4,7 @@ import '../../core/services/backend_api.dart';
 import '../../core/models/backend_organization.dart';
 import '../../core/models/backend_assignment.dart';
 import '../../core/models/backend_administration.dart';
+import '../../core/models/backend_station.dart';
 
 abstract interface class IdentitySession {
   Future<TokenResponse> signIn({required bool mfa});
@@ -210,6 +211,27 @@ class BackendSession {
   Future<ReferenceEntry> archiveReference(ReferenceEntry entry) =>
       _authorized((token) => _api.archiveReference(token, entry));
 
+  Future<StationCardData> fetchStationCard(String id) =>
+      _authorized((token) => _api.fetchStationCard(token, id));
+
+  Future<List<RegionOption>> fetchRegions() => _authorized(_api.fetchRegions);
+
+  Future<StationCardData> createStation(
+    StationFormData fields,
+    String crewId,
+    String specialistId,
+  ) => _authorized(
+    (token) => _api.createStation(token, fields, crewId, specialistId),
+  );
+
+  Future<StationCardData> updateStation(
+    StationCardData card,
+    StationFormData fields,
+  ) => _authorized((token) => _api.updateStation(token, card, fields));
+
+  Future<void> archiveStation(StationCardData card) =>
+      _authorized((token) => _api.archiveStation(token, card));
+
   Future<T> _authorized<T>(Future<T> Function(String) request) async {
     final tokens = _tokens;
     if (tokens == null || expired) {
@@ -230,7 +252,7 @@ class BackendSession {
       _lastActivity = _clock();
       return result;
     } on BackendApiException catch (error) {
-      if (error.statusCode != 409) clear();
+      if (error.statusCode != 409 && error.statusCode != 422) clear();
       rethrow;
     } catch (_) {
       clear();

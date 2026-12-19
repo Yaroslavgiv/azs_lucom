@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import '../models/backend_organization.dart';
 import '../models/backend_assignment.dart';
 import '../models/backend_administration.dart';
+import '../models/backend_station.dart';
 
 class BackendApiException implements Exception {
   const BackendApiException(this.statusCode, {this.mfaRequired = false});
@@ -234,6 +235,61 @@ class BackendApi {
         as Map<String, dynamic>,
   );
 
+  String _stationPath(String id) =>
+      '/api/v1/stations/${Uri.encodeComponent(id)}';
+
+  Future<StationCardData> fetchStationCard(String token, String id) async =>
+      StationCardData.fromJson(await _get('${_stationPath(id)}/card', token));
+
+  Future<List<RegionOption>> fetchRegions(String token) async {
+    final rows = await _request('GET', '/api/v1/station-regions', token);
+    return (rows as List<dynamic>)
+        .map((row) => RegionOption.fromJson(row as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<StationCardData> createStation(
+    String token,
+    StationFormData fields,
+    String crewId,
+    String specialistId,
+  ) async => StationCardData.fromJson(
+    await _request(
+          'POST',
+          '/api/v1/stations',
+          token,
+          body: {
+            ...fields.toJson(),
+            'crew_id': crewId,
+            'specialist_id': specialistId,
+          },
+        )
+        as Map<String, dynamic>,
+  );
+
+  Future<StationCardData> updateStation(
+    String token,
+    StationCardData card,
+    StationFormData fields,
+  ) async => StationCardData.fromJson(
+    await _request(
+          'PATCH',
+          _stationPath(card.id),
+          token,
+          body: {...fields.toJson(), 'expected_version': card.version},
+        )
+        as Map<String, dynamic>,
+  );
+
+  Future<void> archiveStation(String token, StationCardData card) async {
+    await _request(
+      'POST',
+      '${_stationPath(card.id)}/archive',
+      token,
+      body: {'expected_version': card.version},
+    );
+  }
+
   Future<Map<String, dynamic>> _get(
     String path,
     String accessToken, {
@@ -265,12 +321,13 @@ class BackendApi {
       final streamed = await _client.send(request);
       return http.Response.fromStream(streamed);
     })().timeout(const Duration(seconds: 10));
-    if (response.statusCode != 200) {
+    if (response.statusCode < 200 || response.statusCode >= 300) {
       throw BackendApiException(
         response.statusCode,
         mfaRequired: response.headers['x-azs-mfa-required'] == 'true',
       );
     }
+    if (response.statusCode == 204) return null;
     return jsonDecode(utf8.decode(response.bodyBytes));
   }
 }
