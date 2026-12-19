@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../models/backend_organization.dart';
+import '../models/backend_assignment.dart';
 
 class BackendApiException implements Exception {
   const BackendApiException(this.statusCode, {this.mfaRequired = false});
@@ -90,19 +91,90 @@ class BackendApi {
     CrewSummary.fromJson,
   );
 
+  String _assignmentPath(String stationId) =>
+      '/api/v1/stations/${Uri.encodeComponent(stationId)}/assignment';
+
+  Future<AssignmentRecord> fetchAssignment(
+    String token,
+    String stationId,
+  ) async =>
+      AssignmentRecord.fromJson(await _get(_assignmentPath(stationId), token));
+
+  Future<List<AssignmentRecord>> fetchAssignmentHistory(
+    String token,
+    String stationId,
+  ) async {
+    final result = await _request(
+      'GET',
+      '${_assignmentPath(stationId)}/history',
+      token,
+    );
+    return (result as List<dynamic>)
+        .map((item) => AssignmentRecord.fromJson(item as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<List<AssignmentTarget>> fetchSpecialists(
+    String token,
+    String crewId,
+  ) async {
+    final result = await _request(
+      'GET',
+      '/api/v1/organization/crews/${Uri.encodeComponent(crewId)}/specialists',
+      token,
+    );
+    return (result as List<dynamic>)
+        .map((item) => AssignmentTarget.fromJson(item as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<AssignmentRecord> transferAssignment(
+    String token,
+    String stationId,
+    String expectedAssignmentId,
+    String crewId,
+    String specialistId,
+  ) async => AssignmentRecord.fromJson(
+    await _request(
+          'POST',
+          _assignmentPath(stationId),
+          token,
+          body: {
+            'expected_assignment_id': expectedAssignmentId,
+            'crew_id': crewId,
+            'specialist_id': specialistId,
+          },
+        )
+        as Map<String, dynamic>,
+  );
+
   Future<Map<String, dynamic>> _get(
     String path,
     String accessToken, {
     Map<String, String>? query,
+  }) async =>
+      await _request('GET', path, accessToken, query: query)
+          as Map<String, dynamic>;
+
+  Future<dynamic> _request(
+    String method,
+    String path,
+    String accessToken, {
+    Map<String, String>? query,
+    Map<String, dynamic>? body,
   }) async {
     final request =
         http.Request(
-            'GET',
+            method,
             _baseUri.resolve(path).replace(queryParameters: query),
           )
           ..followRedirects = false
           ..headers['Authorization'] = 'Bearer $accessToken'
           ..headers['Accept'] = 'application/json';
+    if (body != null) {
+      request.headers['Content-Type'] = 'application/json';
+      request.body = jsonEncode(body);
+    }
     final response = await (() async {
       final streamed = await _client.send(request);
       return http.Response.fromStream(streamed);
@@ -113,6 +185,6 @@ class BackendApi {
         mfaRequired: response.headers['x-azs-mfa-required'] == 'true',
       );
     }
-    return jsonDecode(response.body) as Map<String, dynamic>;
+    return jsonDecode(utf8.decode(response.bodyBytes));
   }
 }

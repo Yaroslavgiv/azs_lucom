@@ -63,7 +63,7 @@ def test_schema_and_roles(engine):
     with Session(engine) as session:
         assert set(session.scalars(select(Role.code))) == {"specialist", "manager", "admin"}
         assert session.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-            "0003_organization_permissions"
+            "0004_assignment_permissions"
         )
 
 
@@ -212,7 +212,7 @@ def test_database_role_scope_and_revocation(engine):
         assert repository.find(VerifiedIdentity("wrong", subject)) is None
         principal = repository.find(VerifiedIdentity(issuer, subject))
         assert principal.role == "manager"
-        assert principal.permissions == frozenset({"profile.read", "organization.read", "station.read"})
+        assert principal.permissions == frozenset({"profile.read", "organization.read", "station.read", "assignment.manage"})
         assert principal.management_ids == frozenset({management_id})
         with Session(engine) as session:
             user = session.get(User, user_id)
@@ -343,3 +343,105 @@ def test_organization_scope_api(engine):
             membership.active = False
             session.commit()
         assert client.get("/api/v1/stations", headers=headers("specialist")).json()["total"] == 0
+
+
+def test_assignment_transfer_atomic_history_and_policy(engine):
+    from datetime import timedelta
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from azs.application.access import Authenticate, VerifiedIdentity
+    from azs.application.assignments import ManageAssignments
+    from azs.infrastructure.access import SqlAlchemyPrincipalRepository
+    from azs.infrastructure.assignments import SqlAlchemyAssignmentRepository
+    from azs.infrastructure.models import AuditEvent, CrewMember
+    from azs.presentation.access import principal_dependency
+    from azs.presentation.assignments import assignment_router
+
+    issuer = "https://local.test/realms/test"
+    tag = uuid4().hex
+
+    class Verifier:
+        def verify(self, token: str):
+            return VerifiedIdentity(issuer, f"{tag}-{token}", "2")
+
+    with Session(engine) as session:
+        manager = User(identity_subject=f"{tag}-manager", display_name="Test manager",
+                       role_code="manager", status="approved")
+        specialist = User(identity_subject=f"{tag}-specialist", display_name="Test specialist",
+                          role_code="specialist", status="approved")
+        new_specialist = User(identity_subject=f"{tag}-new", display_name="Test new",
+                              role_code="specialist", status="approved")
+        region = Region(code=tag, name="Synthetic")
+        m1 = Management(code=f"{tag}-1", name="Synthetic 1")
+        m2 = Management(code=f"{tag}-2", name="Synthetic 2")
+        session.add_all([region, m1, m2, manager, specialist, new_specialist])
+        session.flush()
+        departments = [Department(management_id=m.id, code=tag, name="Synthetic")
+                       for m in (m1, m2)]
+        session.add_all(departments)
+        session.flush()
+        crews = [Crew(department_id=d.id, code=str(i), name="Synthetic")
+                 for i, d in enumerate([departments[0], departments[0], departments[1]])]
+        session.add_all(crews)
+        session.flush()
+        station = Station(number=tag, name="Synthetic", address="Synthetic", region_id=region.id)
+        session.add_all([
+            station, UserScope(user_id=manager.id, management_id=m1.id),
+            CrewMember(user_id=specialist.id, crew_id=crews[0].id),
+            CrewMember(user_id=new_specialist.id, crew_id=crews[1].id),
+        ])
+        session.flush()
+        assignment = StationAssignment(
+            station_id=station.id, crew_id=crews[0].id, specialist_id=specialist.id,
+            starts_at=datetime.now(UTC) - timedelta(days=1),
+        )
+        session.add(assignment)
+        session.flush()
+        station_id, previous_id, manager_id = station.id, assignment.id, manager.id
+        target_id, foreign_id, target_user_id = crews[1].id, crews[2].id, new_specialist.id
+        specialist_id = specialist.id
+        session.commit()
+
+    app = FastAPI()
+    auth = Authenticate(Verifier(), SqlAlchemyPrincipalRepository(engine, issuer))
+    app.include_router(assignment_router(
+        ManageAssignments(SqlAlchemyAssignmentRepository(engine)), principal_dependency(auth)
+    ))
+    path = f"/api/v1/stations/{station_id}/assignment"
+    command = {"expected_assignment_id": str(previous_id), "crew_id": str(target_id),
+               "specialist_id": str(target_user_id)}
+    headers = {"Authorization": "Bearer manager"}
+    with TestClient(app) as client:
+        assert client.get(path, headers=headers).json()["id"] == str(previous_id)
+        assert client.get(path, headers={"Authorization": "Bearer specialist"}).status_code == 403
+        assert client.post(path, headers=headers, json=command | {
+            "crew_id": str(foreign_id)
+        }).status_code == 404
+        assert client.post(path, headers=headers, json=command | {
+            "specialist_id": str(specialist_id)
+        }).status_code == 404
+        with Session(engine) as session:
+            maintenance = Maintenance(station_id=station_id, period_month=date(2027, 1, 1))
+            session.add(maintenance)
+            session.commit()
+            maintenance_id = maintenance.id
+        assert client.post(path, headers=headers, json=command).status_code == 409
+        with Session(engine) as session:
+            session.delete(session.get(Maintenance, maintenance_id))
+            session.commit()
+        result = client.post(path, headers=headers, json=command)
+        assert result.status_code == 200
+        new_id = result.json()["id"]
+        assert result.json()["crew_id"] == str(target_id)
+        assert client.post(path, headers=headers, json=command).status_code == 409
+        history = client.get(path + "/history", headers=headers).json()
+        assert [x["id"] for x in history] == [new_id, str(previous_id)]
+        assert history[0]["ends_at"] is None
+        assert history[1]["ends_at"] == history[0]["starts_at"]
+    with Session(engine) as session:
+        event = session.scalar(select(AuditEvent).where(AuditEvent.entity_id == station_id))
+        assert event.actor_id == manager_id and event.action == "assignment.transfer"
+        assert event.old_values["assignment_id"] == str(previous_id)
+        assert event.new_values["assignment_id"] == new_id
