@@ -86,3 +86,17 @@ JSON assets + bump версий в seed-сервисах при изменени
 - Не печатать секреты в чат и логи
 - Не предлагать коммитить keystore / `local.properties` с паролями
 - `google-services.json` / `firebase_options.dart` — клиентский конфиг Firebase (не класть service account JSON в репозиторий)
+
+
+## Новый режим приложения (Issue #13)
+
+- `AZS_BACKEND_MODE=true` — отдельный Flutter/Riverpod shell, не инициализирующий
+  Firebase, общую локальную БД или seed. Не добавлять fallback на legacy.
+- Использовать `principal_dependency` и `require_permission`; SQL-запросы
+  к бизнес-объектам дополнительно фильтровать по серверной области доступа.
+- Не выдавать неподтверждённые права; манипуляция клиентской ролью не влияет
+  на доступ. Не использовать self-registration или привязку по email.
+- Матрица `REQUIREMENTS_TRACEABILITY.md` — обязательный реестр; тест/CI не
+  заменяет подтверждение приёмки. Не закрывать Issue автоматически через PR.
+- Локальный Keycloak: `backend/docs/authentication.md`; только искусственные
+  данные, отдельные БД, секреты и CA. Не коммитить .env.local или .local-tls.

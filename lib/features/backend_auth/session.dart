@@ -1,0 +1,154 @@
+import 'package:flutter_appauth/flutter_appauth.dart';
+
+import '../../core/services/backend_api.dart';
+
+abstract interface class IdentitySession {
+  Future<TokenResponse> signIn({required bool mfa});
+  Future<TokenResponse> refresh(String refreshToken);
+  Future<void> signOut(String idToken);
+}
+
+class AppAuthIdentitySession implements IdentitySession {
+  AppAuthIdentitySession(this.issuer) {
+    final uri = Uri.parse(issuer);
+    if (uri.scheme != 'https' || uri.host.isEmpty || uri.userInfo.isNotEmpty) {
+      throw ArgumentError('HTTPS issuer required');
+    }
+  }
+
+  final String issuer;
+  static const _clientId = 'azs-mobile';
+  static const _redirect = 'com.azs.azs_app:/oauth2redirect';
+  final _appAuth = const FlutterAppAuth();
+
+  @override
+  Future<TokenResponse> signIn({required bool mfa}) =>
+      _appAuth.authorizeAndExchangeCode(
+        AuthorizationTokenRequest(
+          _clientId,
+          _redirect,
+          issuer: issuer,
+          scopes: ['openid'],
+          promptValues: mfa ? null : ['login'],
+          additionalParameters: {'acr_values': mfa ? '2' : '1'},
+        ),
+      );
+
+  @override
+  Future<TokenResponse> refresh(String refreshToken) => _appAuth.token(
+    TokenRequest(
+      _clientId,
+      _redirect,
+      issuer: issuer,
+      refreshToken: refreshToken,
+      scopes: ['openid'],
+    ),
+  );
+
+  @override
+  Future<void> signOut(String idToken) async {
+    await _appAuth.endSession(
+      EndSessionRequest(
+        issuer: issuer,
+        idTokenHint: idToken,
+        postLogoutRedirectUrl: _redirect,
+      ),
+    );
+  }
+}
+
+/// Tokens live only in process memory, never in SQLite, preferences or logs.
+/// No background refresh: the provider enforces the idle/session limits.
+class BackendSession {
+  BackendSession(this._identity, this._api, {DateTime Function()? clock})
+    : _clock = clock ?? DateTime.now;
+
+  final IdentitySession _identity;
+  final BackendApi _api;
+  final DateTime Function() _clock;
+  TokenResponse? _tokens;
+  DateTime? _startedAt;
+  DateTime? _lastActivity;
+
+  bool get expired {
+    final now = _clock();
+    final startedAt = _startedAt;
+    final lastActivity = _lastActivity;
+    return startedAt == null ||
+        lastActivity == null ||
+        now.isBefore(lastActivity) ||
+        now.difference(startedAt) >= const Duration(hours: 12) ||
+        now.difference(lastActivity) >= const Duration(minutes: 30);
+  }
+
+  Future<BackendProfile> signIn() async {
+    clear();
+    try {
+      final tokens = await _identity.signIn(mfa: false);
+      try {
+        return await _accept(tokens);
+      } on BackendApiException catch (error) {
+        if (!error.mfaRequired || error.statusCode != 403) rethrow;
+        return await _accept(await _identity.signIn(mfa: true));
+      }
+    } catch (_) {
+      clear();
+      rethrow;
+    }
+  }
+
+  Future<BackendProfile> _accept(TokenResponse tokens) async {
+    final profile = await _api.fetchProfile(_accessToken(tokens));
+    _tokens = tokens;
+    _startedAt = _clock();
+    _lastActivity = _startedAt;
+    return profile;
+  }
+
+  String _accessToken(TokenResponse tokens) {
+    final value = tokens.accessToken;
+    if (value == null ||
+        value.isEmpty ||
+        tokens.tokenType?.toLowerCase() != 'bearer') {
+      throw const BackendApiException(401);
+    }
+    return value;
+  }
+
+  Future<BackendProfile> refreshProfile() async {
+    final tokens = _tokens;
+    if (tokens == null || expired) {
+      clear();
+      throw const BackendApiException(401);
+    }
+    try {
+      final expiration = tokens.accessTokenExpirationDateTime;
+      if (expiration == null || !expiration.isAfter(_clock())) {
+        final refreshToken = tokens.refreshToken;
+        if (refreshToken == null || refreshToken.isEmpty) {
+          throw const BackendApiException(401);
+        }
+        // Replace the entire token response; never reuse an old refresh token.
+        _tokens = await _identity.refresh(refreshToken);
+      }
+      final profile = await _api.fetchProfile(_accessToken(_tokens!));
+      _lastActivity = _clock();
+      return profile;
+    } catch (_) {
+      clear();
+      rethrow;
+    }
+  }
+
+  Future<void> signOut() async {
+    final idToken = _tokens?.idToken;
+    clear();
+    if (idToken != null) await _identity.signOut(idToken);
+  }
+
+  void clear() {
+    _tokens = null;
+    _startedAt = null;
+    _lastActivity = null;
+  }
+}

@@ -63,7 +63,7 @@ def test_schema_and_roles(engine):
     with Session(engine) as session:
         assert set(session.scalars(select(Role.code))) == {"specialist", "manager", "admin"}
         assert session.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-            "0001_initial"
+            "0002_access_permissions"
         )
 
 
@@ -188,3 +188,40 @@ def test_frozen_schema_matches_orm():
         assert {str(CreateIndex(index).compile(dialect=pg)) for index in table.indexes} == {
             str(CreateIndex(index).compile(dialect=pg)) for index in frozen.indexes
         }
+
+
+def test_database_role_scope_and_revocation(engine):
+    from azs.application.access import VerifiedIdentity
+    from azs.infrastructure.access import SqlAlchemyPrincipalRepository
+
+    subject = uuid4().hex
+    issuer = "https://local.test/realms/test"
+    repository = SqlAlchemyPrincipalRepository(engine, issuer)
+    with Session(engine) as session:
+        management = Management(code=subject, name="Synthetic")
+        user = User(identity_subject=subject, role_code="manager",
+                    display_name="Synthetic", status="approved")
+        session.add_all([management, user])
+        session.flush()
+        user_id, management_id = user.id, management.id
+        scope = UserScope(user_id=user_id, management_id=management_id)
+        session.add(scope)
+        session.commit()
+        scope_id = scope.id
+    try:
+        assert repository.find(VerifiedIdentity("wrong", subject)) is None
+        principal = repository.find(VerifiedIdentity(issuer, subject))
+        assert principal.role == "manager"
+        assert principal.permissions == frozenset({"profile.read"})
+        assert principal.management_ids == frozenset({management_id})
+        with Session(engine) as session:
+            user = session.get(User, user_id)
+            user.status = "disabled"
+            session.commit()
+        assert repository.find(VerifiedIdentity(issuer, subject)) is None
+    finally:
+        with Session(engine) as session:
+            session.delete(session.get(UserScope, scope_id))
+            session.delete(session.get(User, user_id))
+            session.delete(session.get(Management, management_id))
+            session.commit()

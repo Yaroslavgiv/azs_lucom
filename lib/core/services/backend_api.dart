@@ -3,9 +3,10 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 class BackendApiException implements Exception {
-  const BackendApiException(this.statusCode);
+  const BackendApiException(this.statusCode, {this.mfaRequired = false});
 
   final int statusCode;
+  final bool mfaRequired;
 }
 
 class BackendProfile {
@@ -34,7 +35,9 @@ class BackendApi {
   BackendApi({required Uri baseUri, required http.Client client})
     : _baseUri = baseUri,
       _client = client {
-    if (baseUri.scheme != 'https' || baseUri.host.isEmpty) {
+    if (baseUri.scheme != 'https' ||
+        baseUri.host.isEmpty ||
+        baseUri.userInfo.isNotEmpty) {
       throw ArgumentError('HTTPS API URL required');
     }
   }
@@ -52,7 +55,10 @@ class BackendApi {
       return http.Response.fromStream(streamed);
     })().timeout(const Duration(seconds: 10));
     if (response.statusCode != 200) {
-      throw BackendApiException(response.statusCode);
+      throw BackendApiException(
+        response.statusCode,
+        mfaRequired: response.headers['x-azs-mfa-required'] == 'true',
+      );
     }
     return BackendProfile.fromJson(
       jsonDecode(response.body) as Map<String, dynamic>,

@@ -12,6 +12,8 @@ class Principal:
     role: str
     permissions: frozenset[str]
     active: bool
+    management_ids: frozenset[UUID] = frozenset()
+    department_ids: frozenset[UUID] = frozenset()
 
     def require(self, permission: str) -> None:
         if not self.active or permission not in self.permissions:
