@@ -36,11 +36,11 @@
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
       "redirectUris": [
-        "com.azs.azs_app:/oauth2redirect"
+        "com.azs.azsapp:/oauth2redirect"
       ],
       "attributes": {
         "pkce.code.challenge.method": "S256",
-        "post.logout.redirect.uris": "com.azs.azs_app:/oauth2redirect",
+        "post.logout.redirect.uris": "com.azs.azsapp:/oauth2redirect",
         "default.acr.values": "1"
       },
       "defaultClientScopes": [

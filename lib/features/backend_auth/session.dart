@@ -18,7 +18,7 @@ class AppAuthIdentitySession implements IdentitySession {
 
   final String issuer;
   static const _clientId = 'azs-mobile';
-  static const _redirect = 'com.azs.azs_app:/oauth2redirect';
+  static const _redirect = 'com.azs.azsapp:/oauth2redirect';
   final _appAuth = const FlutterAppAuth();
 
   @override
