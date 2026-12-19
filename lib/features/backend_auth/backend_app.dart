@@ -11,7 +11,7 @@ import 'web_identity_stub.dart'
     if (dart.library.js_interop) 'web_identity.dart';
 import '../../core/models/backend_organization.dart';
 import 'organization_panel.dart';
-import 'assignment_editor.dart';
+import 'station_editor.dart';
 import 'administration_screen.dart';
 import 'web_overview.dart';
 
@@ -190,12 +190,20 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
     }
   }
 
-  Future<void> _editAssignment(StationSummary station) async {
+  Future<void> _openStation(
+    BackendProfile profile, [
+    StationSummary? station,
+  ]) async {
     if (_busy) return;
     final session = ref.read(backendSessionProvider);
     await Navigator.of(context).push(
       MaterialPageRoute<bool>(
-        builder: (_) => AssignmentEditor(session: session, station: station),
+        builder: (_) => StationEditor(
+          session: session,
+          station: station,
+          canManage: profile.permissions.contains('station.manage'),
+          canAssign: profile.permissions.contains('assignment.manage'),
+        ),
       ),
     );
     if (mounted) await _execute(session.refreshProfile);
@@ -269,6 +277,12 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
                         onStations: () => setState(() => _showOverview = false),
                       ),
                   ],
+                  if (profile.permissions.contains('station.manage'))
+                    FilledButton.icon(
+                      onPressed: () => _openStation(profile),
+                      icon: const Icon(Icons.add),
+                      label: const Text('Добавить АЗС'),
+                    ),
                   if (_stations != null && (!kIsWeb || !_showOverview))
                     OrganizationPanel(
                       crews: _crews,
@@ -318,10 +332,7 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
                           ref.read(backendSessionProvider).refreshProfile,
                         );
                       },
-                      onStation:
-                          profile.permissions.contains('assignment.manage')
-                          ? _editAssignment
-                          : null,
+                      onStation: (station) => _openStation(profile, station),
                       onStationPage: (offset) {
                         _stationOffset = offset;
                         _execute(

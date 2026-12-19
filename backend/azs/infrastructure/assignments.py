@@ -46,7 +46,7 @@ def _describe(session: Session, row: StationAssignment) -> Assignment:
     return _dto(row, crew_name, specialist_name)
 
 
-def _visible_crew(actor: Principal, crew_id: UUID):
+def visible_crew_query(actor: Principal, crew_id: UUID):
     return (
         select(Crew.id).join(Department, Department.id == Crew.department_id)
         .join(Management, Management.id == Department.management_id)
@@ -55,7 +55,7 @@ def _visible_crew(actor: Principal, crew_id: UUID):
     )
 
 
-def _eligible_specialists(crew_id: UUID):
+def eligible_specialists_query(crew_id: UUID):
     return (
         select(User.id, User.display_name).join(CrewMember, CrewMember.user_id == User.id)
         .where(CrewMember.crew_id == crew_id, CrewMember.active.is_(True),
@@ -105,11 +105,11 @@ class SqlAlchemyAssignmentRepository:
 
     def specialists(self, actor: Principal, crew_id: UUID) -> list[AssignmentTarget]:
         with Session(self._engine) as session:
-            if session.scalar(_visible_crew(actor, crew_id)) is None:
+            if session.scalar(visible_crew_query(actor, crew_id)) is None:
                 raise AssignmentNotFound()
             return [
                 AssignmentTarget(*row) for row in session.execute(
-                    _eligible_specialists(crew_id).order_by(User.display_name, User.id).limit(100)
+                    eligible_specialists_query(crew_id).order_by(User.display_name, User.id).limit(100)
                 )
             ]
 
@@ -126,9 +126,9 @@ class SqlAlchemyAssignmentRepository:
             current = _current(session, station_id)
             if current.id != command.expected_assignment_id:
                 raise AssignmentConflict()
-            if session.scalar(_visible_crew(actor, command.crew_id)) is None:
+            if session.scalar(visible_crew_query(actor, command.crew_id)) is None:
                 raise AssignmentNotFound()
-            if session.execute(_eligible_specialists(command.crew_id).where(
+            if session.execute(eligible_specialists_query(command.crew_id).where(
                 User.id == command.specialist_id
             )).first() is None:
                 raise AssignmentNotFound()
