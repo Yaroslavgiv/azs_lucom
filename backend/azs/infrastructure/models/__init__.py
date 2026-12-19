@@ -24,7 +24,15 @@ from .organization import (
 )
 from .references import ContractRule, ReferenceValue
 from .stations import Station, StationAssignment
-from .work import Comment, Equipment, EquipmentHistory, Maintenance, Request, RequestStatusHistory
+from .work import (
+    Comment,
+    Equipment,
+    EquipmentHistory,
+    Maintenance,
+    Request,
+    RequestCommand,
+    RequestStatusHistory,
+)
 
 __all__ = [
     "AuditEvent",
@@ -47,6 +55,7 @@ __all__ = [
     "ReferenceValue",
     "Region",
     "Request",
+    "RequestCommand",
     "RequestStatusHistory",
     "Role",
     "RolePermission",

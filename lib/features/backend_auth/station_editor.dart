@@ -9,6 +9,7 @@ import '../../core/services/backend_api.dart';
 import '../../core/services/backend_route.dart';
 import 'assignment_editor.dart';
 import 'session.dart';
+import 'request_screen.dart';
 
 class StationEditor extends StatefulWidget {
   const StationEditor({
@@ -16,12 +17,14 @@ class StationEditor extends StatefulWidget {
     required this.session,
     required this.canManage,
     required this.canAssign,
+    required this.profile,
     this.station,
   });
 
   final BackendSession session;
   final bool canManage;
   final bool canAssign;
+  final BackendProfile profile;
   final StationSummary? station;
 
   @override
@@ -415,6 +418,27 @@ class _StationEditorState extends State<StationEditor> {
                       FilledButton(
                         onPressed: _busy ? null : _save,
                         child: const Text('Сохранить'),
+                      ),
+                    if (!_creating &&
+                        widget.profile.permissions.contains('request.read'))
+                      OutlinedButton(
+                        onPressed: _busy
+                            ? null
+                            : () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => RequestScreen(
+                                    session: widget.session,
+                                    station: widget.station!,
+                                    role: widget.profile.role,
+                                    canCreate: widget.profile.permissions
+                                        .contains('request.create'),
+                                    canAct: widget.profile.permissions.contains(
+                                      'request.act',
+                                    ),
+                                  ),
+                                ),
+                              ),
+                        child: const Text('Заявки'),
                       ),
                     if (!_creating && widget.canAssign)
                       OutlinedButton(

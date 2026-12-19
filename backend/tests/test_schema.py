@@ -63,7 +63,7 @@ def test_schema_and_roles(engine):
     with Session(engine) as session:
         assert set(session.scalars(select(Role.code))) == {"specialist", "manager", "admin"}
         assert session.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-            "0006_station_permissions"
+            "0007_request_workflow"
         )
 
 
@@ -178,13 +178,18 @@ def test_frozen_schema_matches_orm():
 
     from migrations.schema_v1 import Base as FrozenBase
 
-    assert set(FrozenBase.metadata.tables) == set(Base.metadata.tables)
+    assert set(Base.metadata.tables) == set(FrozenBase.metadata.tables) | {"request_commands"}
+    receipt = Base.metadata.tables["request_commands"]
+    assert set(receipt.columns.keys()) == {"id", "actor_id", "request_id", "payload_hash", "created_at"}
+    assert tuple(receipt.primary_key.columns.keys()) == ("id",)
     pg = dialect()
-    for name, table in Base.metadata.tables.items():
-        frozen = FrozenBase.metadata.tables[name]
-        assert str(CreateTable(table).compile(dialect=pg)) == str(
-            CreateTable(frozen).compile(dialect=pg)
-        )
+    for name, frozen in FrozenBase.metadata.tables.items():
+        table = Base.metadata.tables[name]
+        ddl = str(CreateTable(table).compile(dialect=pg))
+        if name in {"requests", "request_status_history"}:
+            assert "'assignment_exception'" in ddl
+            ddl = ddl.replace(",'assignment_exception'", "")
+        assert ddl == str(CreateTable(frozen).compile(dialect=pg))
         assert {str(CreateIndex(index).compile(dialect=pg)) for index in table.indexes} == {
             str(CreateIndex(index).compile(dialect=pg)) for index in frozen.indexes
         }
@@ -212,7 +217,7 @@ def test_database_role_scope_and_revocation(engine):
         assert repository.find(VerifiedIdentity("wrong", subject)) is None
         principal = repository.find(VerifiedIdentity(issuer, subject))
         assert principal.role == "manager"
-        assert principal.permissions == frozenset({"profile.read", "organization.read", "station.read", "assignment.manage", "reference.read", "station.manage"})
+        assert principal.permissions == frozenset({"profile.read", "organization.read", "station.read", "assignment.manage", "reference.read", "station.manage", "request.read", "request.create", "request.act"})
         assert principal.management_ids == frozenset({management_id})
         with Session(engine) as session:
             user = session.get(User, user_id)
@@ -528,13 +533,23 @@ def test_station_catalog_integrity_and_scope(engine):
 
     from azs.application.access import Authenticate, VerifiedIdentity
     from azs.application.organization import ReadOrganization
+    from azs.application.requests import ManageRequests
     from azs.application.stations import ManageStations
     from azs.infrastructure.access import SqlAlchemyPrincipalRepository
-    from azs.infrastructure.models import AuditEvent, CrewMember
+    from azs.infrastructure.models import (
+        AuditEvent,
+        CrewMember,
+        Notification,
+        Request,
+        RequestCommand,
+        RequestStatusHistory,
+    )
     from azs.infrastructure.organization import SqlAlchemyOrganizationRepository
+    from azs.infrastructure.requests import SqlAlchemyRequestRepository
     from azs.infrastructure.stations import SqlAlchemyStationRepository
     from azs.presentation.access import principal_dependency
     from azs.presentation.organization import organization_router
+    from azs.presentation.requests import request_router
     from azs.presentation.stations import station_router
 
     tag = uuid4().hex
@@ -553,7 +568,8 @@ def test_station_catalog_integrity_and_scope(engine):
                      role_code="manager", status="approved")
         region = Region(code=tag, name="Synthetic region")
         management = Management(code=tag, name="Synthetic management")
-        session.add_all([manager, specialist, other, region, management])
+        category = ReferenceValue(kind="request_category", code=tag, name="Synthetic category")
+        session.add_all([manager, specialist, other, region, management, category])
         session.flush()
         department = Department(management_id=management.id, code=tag, name="Synthetic department")
         session.add(department)
@@ -566,12 +582,14 @@ def test_station_catalog_integrity_and_scope(engine):
             CrewMember(user_id=specialist.id, crew_id=crew.id),
         ])
         manager_id, crew_id, specialist_id, region_id = manager.id, crew.id, specialist.id, region.id
+        category_id = category.id
         session.commit()
 
     app = FastAPI()
     auth = principal_dependency(Authenticate(Verifier(), SqlAlchemyPrincipalRepository(engine, issuer)))
     app.include_router(organization_router(ReadOrganization(SqlAlchemyOrganizationRepository(engine)), auth))
     app.include_router(station_router(ManageStations(SqlAlchemyStationRepository(engine)), auth))
+    app.include_router(request_router(ManageRequests(SqlAlchemyRequestRepository(engine)), auth))
     manager_headers = {"Authorization": "Bearer manager"}
     specialist_headers = {"Authorization": "Bearer specialist"}
     other_headers = {"Authorization": "Bearer other"}
@@ -608,6 +626,68 @@ def test_station_catalog_integrity_and_scope(engine):
         ]:
             assert client.post("/api/v1/stations", headers=manager_headers,
                                json=payload | changes).status_code == 409
+        create = {"command_id": str(uuid4()), "category_id": str(category_id), "description": "Synthetic work"}
+        work_path = f"/api/v1/stations/{station_id}/requests"
+        created = client.post(work_path, headers=manager_headers, json=create)
+        assert created.status_code == 201, created.text
+        work = created.json()
+        assert work["status"] == "new" and work["assignee_id"] == str(specialist_id)
+        assert client.post(work_path, headers=manager_headers, json=create).json()["id"] == work["id"]
+        assert client.post(work_path, headers=manager_headers,
+                           json=create | {"description": "Different"}).status_code == 409
+        assert client.get(work_path, headers=other_headers).status_code == 404
+        assert client.get(work_path, headers=specialist_headers).json()["total"] == 1
+        command_path = f"/api/v1/requests/{work['id']}/commands"
+        invalid = {"command_id": str(uuid4()), "expected_version": work["version"], "action": "accept"}
+        assert client.post(command_path, headers=manager_headers, json=invalid).status_code == 409
+        for role, action, status, comment in [
+            (specialist_headers, "start", "in_progress", None),
+            (specialist_headers, "submit", "review", "Synthetic result"),
+            (manager_headers, "return", "returned", "Clarify result"),
+            (specialist_headers, "start", "in_progress", None),
+            (specialist_headers, "submit", "review", "Corrected result"),
+            (manager_headers, "accept", "closed", None),
+        ]:
+            command = {"command_id": str(uuid4()), "expected_version": work["version"],
+                       "action": action, "text": comment}
+            response = client.post(command_path, headers=role, json=command)
+            assert response.status_code == 200, response.text
+            work = response.json()
+            assert work["status"] == status
+            assert client.post(command_path, headers=role, json=command).json()["version"] == work["version"]
+        detail = client.get(f"/api/v1/requests/{work['id']}", headers=manager_headers).json()
+        assert len(detail["history"]) == 7
+        assert detail["comments"][0]["body"] == "Clarify result"
+        assert detail["request"]["result"] == "Corrected result"
+        with Session(engine) as session:
+            assignment = session.scalar(select(StationAssignment).where(
+                StationAssignment.station_id == UUID(station_id)
+            ))
+            assignment.specialist_id = None
+            session.commit()
+        exception = client.post(work_path, headers=manager_headers, json=create | {
+            "command_id": str(uuid4()), "description": "Unassigned synthetic request",
+        })
+        assert exception.status_code == 201 and exception.json()["status"] == "assignment_exception"
+        assert exception.json()["assignee_id"] is None
+        exception_id = UUID(exception.json()["id"])
+        with Session(engine) as session:
+            notice = session.scalar(select(Notification).where(Notification.request_id == exception_id))
+            assert notice.recipient_id == manager_id and notice.event_type == "request.assignment_exception"
+            # Cleanup only the synthetic exception fixture: downgrade intentionally refuses loss of
+            # assignment-exception history on any database containing such records.
+            session.delete(notice)
+            session.flush()
+            for model in [RequestCommand, RequestStatusHistory]:
+                for item in session.scalars(select(model).where(model.request_id == exception_id)):
+                    session.delete(item)
+            session.flush()
+            session.delete(session.get(Request, exception_id))
+            assignment = session.scalar(select(StationAssignment).where(
+                StationAssignment.station_id == UUID(station_id)
+            ))
+            assignment.specialist_id = specialist_id
+            session.commit()
         edit = payload | {"expected_version": card["version"], "name": "Updated"}
         change = client.patch(f"/api/v1/stations/{station_id}", headers=manager_headers, json=edit)
         assert change.status_code == 200 and change.json()["version"] > card["version"]
@@ -631,7 +711,9 @@ def test_station_catalog_integrity_and_scope(engine):
         assert client.get("/api/v1/stations", headers=specialist_headers).json()["total"] == 0
     with Session(engine) as session:
         audit = list(session.scalars(select(AuditEvent).where(AuditEvent.actor_id == manager_id)))
-        assert {event.action for event in audit} == {"station.create", "station.update", "station.archive"}
+        assert {event.action for event in audit if event.entity_type == "station"} == {
+            "station.create", "station.update", "station.archive"
+        }
         assert next(event for event in audit if event.action == "station.create").new_values[
             "input_method"
         ] == "coordinates"

@@ -6,6 +6,7 @@ import '../models/backend_organization.dart';
 import '../models/backend_assignment.dart';
 import '../models/backend_administration.dart';
 import '../models/backend_station.dart';
+import '../models/backend_request.dart';
 
 class BackendApiException implements Exception {
   const BackendApiException(this.statusCode, {this.mfaRequired = false});
@@ -292,6 +293,77 @@ class BackendApi {
       body: {'expected_version': card.version},
     );
   }
+
+  Future<ResultPage<RequestData>> fetchRequests(
+    String token,
+    String stationId,
+    int offset,
+  ) async => ResultPage.fromJson(
+    await _get(
+      '${_stationPath(stationId)}/requests',
+      token,
+      query: {'offset': '$offset', 'limit': '50'},
+    ),
+    RequestData.fromJson,
+  );
+
+  Future<RequestDetailData> fetchRequest(String token, String id) async =>
+      RequestDetailData.fromJson(
+        await _get('/api/v1/requests/${Uri.encodeComponent(id)}', token),
+      );
+
+  Future<ResultPage<ReferenceEntry>> fetchRequestCategories(
+    String token,
+    int offset,
+  ) async => ResultPage.fromJson(
+    await _get(
+      '/api/v1/references',
+      token,
+      query: {'kind': 'request_category', 'offset': '$offset', 'limit': '50'},
+    ),
+    ReferenceEntry.fromJson,
+  );
+
+  Future<RequestData> createRequest(
+    String token,
+    String stationId,
+    String commandId,
+    String categoryId,
+    String description,
+  ) async => RequestData.fromJson(
+    await _request(
+          'POST',
+          '${_stationPath(stationId)}/requests',
+          token,
+          body: {
+            'command_id': commandId,
+            'category_id': categoryId,
+            'description': description,
+          },
+        )
+        as Map<String, dynamic>,
+  );
+
+  Future<RequestData> actOnRequest(
+    String token,
+    RequestData row,
+    String commandId,
+    String action,
+    String? text,
+  ) async => RequestData.fromJson(
+    await _request(
+          'POST',
+          '/api/v1/requests/${Uri.encodeComponent(row.id)}/commands',
+          token,
+          body: {
+            'command_id': commandId,
+            'expected_version': row.version,
+            'action': action,
+            'text': text,
+          },
+        )
+        as Map<String, dynamic>,
+  );
 
   Future<Map<String, dynamic>> _get(
     String path,
