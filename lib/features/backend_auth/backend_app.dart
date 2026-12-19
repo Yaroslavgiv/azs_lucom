@@ -10,6 +10,7 @@ import 'session.dart';
 import '../../core/models/backend_organization.dart';
 import 'organization_panel.dart';
 import 'assignment_editor.dart';
+import 'administration_screen.dart';
 
 final backendSessionProvider = Provider<BackendSession>((ref) {
   const issuer = String.fromEnvironment('AZS_OIDC_ISSUER');
@@ -191,6 +192,17 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
     if (mounted) await _execute(session.refreshProfile);
   }
 
+  Future<void> _openAdministration(BackendProfile profile) async {
+    final session = ref.read(backendSessionProvider);
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            AdministrationScreen(session: session, profile: profile),
+      ),
+    );
+    if (mounted) await _execute(session.refreshProfile);
+  }
+
   @override
   Widget build(BuildContext context) {
     final profile = _profile;
@@ -221,6 +233,15 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
                   Text(role, style: Theme.of(context).textTheme.headlineSmall),
                   const SizedBox(height: 12),
                   const Text('Сервер подтвердил доступ к профилю.'),
+                  if (profile.permissions.contains('reference.read'))
+                    OutlinedButton(
+                      onPressed: () => _openAdministration(profile),
+                      child: Text(
+                        profile.permissions.contains('user.manage')
+                            ? 'Администрирование'
+                            : 'Справочники',
+                      ),
+                    ),
                   if (_stations != null)
                     OrganizationPanel(
                       crews: _crews,

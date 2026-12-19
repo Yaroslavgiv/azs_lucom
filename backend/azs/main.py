@@ -7,16 +7,19 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from azs.application.access import Authenticate
+from azs.application.administration import Administration
 from azs.application.assignments import ManageAssignments
 from azs.application.health import CheckReadiness, DatabaseProbe
 from azs.application.organization import ReadOrganization
 from azs.infrastructure.access import SqlAlchemyPrincipalRepository
+from azs.infrastructure.administration import SqlAlchemyAdministrationRepository
 from azs.infrastructure.assignments import SqlAlchemyAssignmentRepository
 from azs.infrastructure.config import Settings
 from azs.infrastructure.database import SqlAlchemyDatabaseProbe, build_engine
 from azs.infrastructure.oidc import OidcVerifier
 from azs.infrastructure.organization import SqlAlchemyOrganizationRepository
 from azs.presentation.access import access_router, principal_dependency
+from azs.presentation.administration import administration_router
 from azs.presentation.api import health_router, install_error_handlers
 from azs.presentation.assignments import assignment_router
 from azs.presentation.organization import organization_router
@@ -98,6 +101,9 @@ def create_app(settings: Settings | None = None, probe: DatabaseProbe | None = N
         ))
         app.include_router(assignment_router(
             ManageAssignments(SqlAlchemyAssignmentRepository(engine)), current_principal
+        ))
+        app.include_router(administration_router(
+            Administration(SqlAlchemyAdministrationRepository(engine)), current_principal
         ))
     return app
 
