@@ -185,6 +185,6 @@ class BackendApi {
         mfaRequired: response.headers['x-azs-mfa-required'] == 'true',
       );
     }
-    return jsonDecode(response.body);
+    return jsonDecode(utf8.decode(response.bodyBytes));
   }
 }

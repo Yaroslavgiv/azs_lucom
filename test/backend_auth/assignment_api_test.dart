@@ -31,6 +31,7 @@ void main() {
             'ends_at': null,
           }),
           200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
         );
       });
       final api = BackendApi(
