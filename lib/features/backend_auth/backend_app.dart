@@ -14,6 +14,7 @@ import 'organization_panel.dart';
 import 'station_editor.dart';
 import 'administration_screen.dart';
 import 'web_overview.dart';
+import 'coordinate_map.dart';
 
 final backendSessionProvider = Provider<BackendSession>((ref) {
   const issuer = String.fromEnvironment('AZS_OIDC_ISSUER');
@@ -86,6 +87,8 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
   String? _error;
   bool _busy = false;
   bool _showOverview = true;
+  bool _showMap = false;
+  DateTime? _lastUpdated;
   Timer? _timer;
 
   @override
@@ -164,6 +167,7 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
           _profile = profile;
           _crews = crews;
           _stations = stations;
+          if (profile != null) _lastUpdated = DateTime.now();
           if (profile == null) {
             _crewId = null;
             _managementId = null;
@@ -283,7 +287,25 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
                       icon: const Icon(Icons.add),
                       label: const Text('Добавить АЗС'),
                     ),
-                  if (_stations != null && (!kIsWeb || !_showOverview))
+                  if (_lastUpdated != null)
+                    Text(
+                      'Данные сервера обновлены: ${TimeOfDay.fromDateTime(_lastUpdated!).format(context)}',
+                    ),
+                  if (_stations != null && (!kIsWeb || !_showOverview)) ...[
+                    SegmentedButton<bool>(
+                      segments: const [
+                        ButtonSegment(value: false, label: Text('Список')),
+                        ButtonSegment(value: true, label: Text('Карта')),
+                      ],
+                      selected: {_showMap},
+                      onSelectionChanged: (value) =>
+                          setState(() => _showMap = value.first),
+                    ),
+                    if (_showMap)
+                      CoordinateMap(
+                        stations: _stations!,
+                        onStation: (station) => _openStation(profile, station),
+                      ),
                     OrganizationPanel(
                       crews: _crews,
                       stations: _stations!,
@@ -340,6 +362,7 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
                         );
                       },
                     ),
+                  ],
                   OutlinedButton(
                     onPressed: () => _execute(
                       ref.read(backendSessionProvider).refreshProfile,

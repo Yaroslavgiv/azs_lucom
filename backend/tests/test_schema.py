@@ -594,6 +594,13 @@ def test_station_catalog_integrity_and_scope(engine):
         assert client.get(f"/api/v1/stations/{station_id}/card", headers=other_headers).status_code == 404
         assert client.get(f"/api/v1/stations/{station_id}/card", headers=specialist_headers).json() == card
         assert client.get(f"/api/v1/stations?crew_id={crew_id}", headers=manager_headers).json()["total"] == 1
+        page = client.get(f"/api/v1/stations?region_id={region_id}", headers=specialist_headers).json()
+        assert page["total"] == 1 and page["items"][0]["latitude"] == payload["latitude"]
+        assert page["items"][0]["longitude"] == payload["longitude"]
+        assert client.get(f"/api/v1/stations?region_id={uuid4()}",
+                          headers=specialist_headers).json()["total"] == 0
+        assert client.get(f"/api/v1/stations?region_id={region_id}",
+                          headers=other_headers).json()["total"] == 0
         for changes in [
             {"number": tag.upper(), "address": "Distinct", "latitude": 33},
             {"number": f"{tag}-2", "address": payload["address"].upper(), "latitude": 33},

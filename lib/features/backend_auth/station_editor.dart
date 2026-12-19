@@ -6,6 +6,7 @@ import '../../core/models/backend_assignment.dart';
 import '../../core/models/backend_organization.dart';
 import '../../core/models/backend_station.dart';
 import '../../core/services/backend_api.dart';
+import '../../core/services/backend_route.dart';
 import 'assignment_editor.dart';
 import 'session.dart';
 
@@ -218,6 +219,42 @@ class _StationEditorState extends State<StationEditor> {
     });
   }
 
+  Future<void> _route() async {
+    final card = _card;
+    const route = BackendRoute(String.fromEnvironment('AZS_ROUTE_PROVIDER'));
+    final uri = route.destination(card?.latitude, card?.longitude);
+    if (uri == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Открыть внешний маршрут?'),
+        content: const Text(
+          'Картографическому сервису будут переданы координаты станции.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Открыть'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || widget.session.expired) return;
+    try {
+      if (!await route.open(uri) && mounted) {
+        setState(() => _error = 'Не удалось открыть приложение маршрутизации.');
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'Не удалось открыть приложение маршрутизации.');
+      }
+    }
+  }
+
   Future<void> _archive() async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -363,6 +400,17 @@ class _StationEditorState extends State<StationEditor> {
                       ),
                     ],
                     const SizedBox(height: 16),
+                    if (!_creating &&
+                        const BackendRoute(
+                          String.fromEnvironment('AZS_ROUTE_PROVIDER'),
+                        ).enabled &&
+                        _card?.latitude != null &&
+                        _card?.longitude != null)
+                      OutlinedButton.icon(
+                        onPressed: _busy ? null : _route,
+                        icon: const Icon(Icons.directions),
+                        label: const Text('Маршрут'),
+                      ),
                     if (widget.canManage)
                       FilledButton(
                         onPressed: _busy ? null : _save,
