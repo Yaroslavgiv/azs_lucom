@@ -7,6 +7,8 @@ import 'package:http/http.dart' as http;
 
 import '../../core/services/backend_api.dart';
 import 'session.dart';
+import '../../core/models/backend_organization.dart';
+import 'organization_panel.dart';
 
 final backendSessionProvider = Provider<BackendSession>((ref) {
   const issuer = String.fromEnvironment('AZS_OIDC_ISSUER');
@@ -69,6 +71,13 @@ class BackendProfileScreen extends ConsumerStatefulWidget {
 class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
     with WidgetsBindingObserver {
   BackendProfile? _profile;
+  ResultPage<CrewSummary>? _crews;
+  ResultPage<StationSummary>? _stations;
+  String? _crewId;
+  String? _managementId;
+  String? _departmentId;
+  int _crewOffset = 0;
+  int _stationOffset = 0;
   String? _error;
   bool _busy = false;
   Timer? _timer;
@@ -99,6 +108,13 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
       ref.read(backendSessionProvider).clear();
       setState(() {
         _profile = null;
+        _crews = null;
+        _stations = null;
+        _crewId = null;
+        _managementId = null;
+        _departmentId = null;
+        _crewOffset = 0;
+        _stationOffset = 0;
         _error = 'Сессия истекла. Войдите снова.';
       });
     }
@@ -110,12 +126,50 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
       _busy = true;
       _error = null;
       _profile = null;
+      _crews = null;
+      _stations = null;
     });
     try {
       final profile = await operation();
-      if (mounted) setState(() => _profile = profile);
+      if (!mounted) return;
+      final session = ref.read(backendSessionProvider);
+      final crews = profile?.permissions.contains('organization.read') == true
+          ? await session.fetchCrews(
+              managementId: _managementId,
+              departmentId: _departmentId,
+              offset: _crewOffset,
+            )
+          : null;
+      final stations = profile?.permissions.contains('station.read') == true
+          ? await session.fetchStations(
+              crewId: _crewId,
+              managementId: _managementId,
+              departmentId: _departmentId,
+              offset: _stationOffset,
+            )
+          : null;
+      if (mounted) {
+        setState(() {
+          _profile = profile;
+          _crews = crews;
+          _stations = stations;
+          if (profile == null) {
+            _crewId = null;
+            _managementId = null;
+            _departmentId = null;
+            _crewOffset = 0;
+            _stationOffset = 0;
+          }
+        });
+      }
     } catch (_) {
       if (mounted) {
+        ref.read(backendSessionProvider).clear();
+        _crewId = null;
+        _managementId = null;
+        _departmentId = null;
+        _crewOffset = 0;
+        _stationOffset = 0;
         setState(
           () => _error = 'Не удалось подтвердить сессию. Войдите снова.',
         );
@@ -137,37 +191,96 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
     return Scaffold(
       appBar: AppBar(title: const Text('АЗС — тестовый сервер')),
       body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (_busy) const CircularProgressIndicator(),
-              if (_error != null) Text(_error!),
-              if (!_busy && profile == null)
-                FilledButton(
-                  onPressed: () =>
-                      _execute(ref.read(backendSessionProvider).signIn),
-                  child: const Text('Войти через Keycloak'),
-                ),
-              if (profile != null) ...[
-                Text(role, style: Theme.of(context).textTheme.headlineSmall),
-                const SizedBox(height: 12),
-                const Text('Сервер подтвердил доступ к профилю.'),
-                OutlinedButton(
-                  onPressed: () =>
-                      _execute(ref.read(backendSessionProvider).refreshProfile),
-                  child: const Text('Проверить сессию'),
-                ),
-                TextButton(
-                  onPressed: () => _execute(() async {
-                    await ref.read(backendSessionProvider).signOut();
-                    return null;
-                  }),
-                  child: const Text('Выйти'),
-                ),
+        child: SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_busy) const CircularProgressIndicator(),
+                if (_error != null) Text(_error!),
+                if (!_busy && profile == null)
+                  FilledButton(
+                    onPressed: () =>
+                        _execute(ref.read(backendSessionProvider).signIn),
+                    child: const Text('Войти через Keycloak'),
+                  ),
+                if (profile != null) ...[
+                  Text(role, style: Theme.of(context).textTheme.headlineSmall),
+                  const SizedBox(height: 12),
+                  const Text('Сервер подтвердил доступ к профилю.'),
+                  if (_stations != null)
+                    OrganizationPanel(
+                      crews: _crews,
+                      stations: _stations!,
+                      crewId: _crewId,
+                      crewOffset: _crewOffset,
+                      stationOffset: _stationOffset,
+                      onCrew: (id) {
+                        _crewId = id;
+                        _stationOffset = 0;
+                        _execute(
+                          ref.read(backendSessionProvider).refreshProfile,
+                        );
+                      },
+                      onManagement: (id) {
+                        _managementId = id;
+                        _departmentId = null;
+                        _crewId = null;
+                        _crewOffset = 0;
+                        _stationOffset = 0;
+                        _execute(
+                          ref.read(backendSessionProvider).refreshProfile,
+                        );
+                      },
+                      onDepartment: (id) {
+                        _departmentId = id;
+                        _crewId = null;
+                        _crewOffset = 0;
+                        _stationOffset = 0;
+                        _execute(
+                          ref.read(backendSessionProvider).refreshProfile,
+                        );
+                      },
+                      onReset: () {
+                        _managementId = null;
+                        _departmentId = null;
+                        _crewId = null;
+                        _crewOffset = 0;
+                        _stationOffset = 0;
+                        _execute(
+                          ref.read(backendSessionProvider).refreshProfile,
+                        );
+                      },
+                      onCrewPage: (offset) {
+                        _crewOffset = offset;
+                        _execute(
+                          ref.read(backendSessionProvider).refreshProfile,
+                        );
+                      },
+                      onStationPage: (offset) {
+                        _stationOffset = offset;
+                        _execute(
+                          ref.read(backendSessionProvider).refreshProfile,
+                        );
+                      },
+                    ),
+                  OutlinedButton(
+                    onPressed: () => _execute(
+                      ref.read(backendSessionProvider).refreshProfile,
+                    ),
+                    child: const Text('Проверить сессию'),
+                  ),
+                  TextButton(
+                    onPressed: () => _execute(() async {
+                      await ref.read(backendSessionProvider).signOut();
+                      return null;
+                    }),
+                    child: const Text('Выйти'),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),

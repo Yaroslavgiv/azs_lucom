@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../models/backend_organization.dart';
+
 class BackendApiException implements Exception {
   const BackendApiException(this.statusCode, {this.mfaRequired = false});
 
@@ -45,11 +47,62 @@ class BackendApi {
   final Uri _baseUri;
   final http.Client _client;
 
-  Future<BackendProfile> fetchProfile(String accessToken) async {
-    final request = http.Request('GET', _baseUri.resolve('/api/v1/me'))
-      ..followRedirects = false
-      ..headers['Authorization'] = 'Bearer $accessToken'
-      ..headers['Accept'] = 'application/json';
+  Future<BackendProfile> fetchProfile(String accessToken) async =>
+      BackendProfile.fromJson(await _get('/api/v1/me', accessToken));
+
+  Future<ResultPage<StationSummary>> fetchStations(
+    String token, {
+    String? crewId,
+    String? managementId,
+    String? departmentId,
+    int offset = 0,
+  }) async => ResultPage.fromJson(
+    await _get(
+      '/api/v1/stations',
+      token,
+      query: {
+        'limit': '50',
+        'offset': '$offset',
+        'crew_id': ?crewId,
+        'management_id': ?managementId,
+        'department_id': ?departmentId,
+      },
+    ),
+    StationSummary.fromJson,
+  );
+
+  Future<ResultPage<CrewSummary>> fetchCrews(
+    String token, {
+    String? managementId,
+    String? departmentId,
+    int offset = 0,
+  }) async => ResultPage.fromJson(
+    await _get(
+      '/api/v1/organization/crews',
+      token,
+      query: {
+        'limit': '50',
+        'offset': '$offset',
+        'management_id': ?managementId,
+        'department_id': ?departmentId,
+      },
+    ),
+    CrewSummary.fromJson,
+  );
+
+  Future<Map<String, dynamic>> _get(
+    String path,
+    String accessToken, {
+    Map<String, String>? query,
+  }) async {
+    final request =
+        http.Request(
+            'GET',
+            _baseUri.resolve(path).replace(queryParameters: query),
+          )
+          ..followRedirects = false
+          ..headers['Authorization'] = 'Bearer $accessToken'
+          ..headers['Accept'] = 'application/json';
     final response = await (() async {
       final streamed = await _client.send(request);
       return http.Response.fromStream(streamed);
@@ -60,8 +113,6 @@ class BackendApi {
         mfaRequired: response.headers['x-azs-mfa-required'] == 'true',
       );
     }
-    return BackendProfile.fromJson(
-      jsonDecode(response.body) as Map<String, dynamic>,
-    );
+    return jsonDecode(response.body) as Map<String, dynamic>;
   }
 }

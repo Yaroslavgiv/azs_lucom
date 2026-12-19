@@ -63,7 +63,7 @@ def test_schema_and_roles(engine):
     with Session(engine) as session:
         assert set(session.scalars(select(Role.code))) == {"specialist", "manager", "admin"}
         assert session.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-            "0002_access_permissions"
+            "0003_organization_permissions"
         )
 
 
@@ -212,7 +212,7 @@ def test_database_role_scope_and_revocation(engine):
         assert repository.find(VerifiedIdentity("wrong", subject)) is None
         principal = repository.find(VerifiedIdentity(issuer, subject))
         assert principal.role == "manager"
-        assert principal.permissions == frozenset({"profile.read"})
+        assert principal.permissions == frozenset({"profile.read", "organization.read", "station.read"})
         assert principal.management_ids == frozenset({management_id})
         with Session(engine) as session:
             user = session.get(User, user_id)
@@ -225,3 +225,121 @@ def test_database_role_scope_and_revocation(engine):
             session.delete(session.get(User, user_id))
             session.delete(session.get(Management, management_id))
             session.commit()
+
+
+def test_organization_scope_api(engine):
+    from datetime import timedelta
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from azs.application.access import Authenticate, VerifiedIdentity
+    from azs.application.organization import ReadOrganization
+    from azs.infrastructure.access import SqlAlchemyPrincipalRepository
+    from azs.infrastructure.models import CrewMember
+    from azs.infrastructure.organization import SqlAlchemyOrganizationRepository
+    from azs.presentation.access import principal_dependency
+    from azs.presentation.organization import organization_router
+
+    issuer = "https://local.test/realms/test"
+    tag = uuid4().hex
+
+    class Verifier:
+        def verify(self, token: str):
+            return VerifiedIdentity(issuer, f"{tag}-{token}", "2")
+
+    with Session(engine) as session:
+        users = {
+            label: User(identity_subject=f"{tag}-{label}", display_name=label,
+                        role_code=role, status="approved")
+            for label, role in (("management", "manager"), ("department", "manager"),
+                                ("other", "manager"), ("specialist", "specialist"),
+                                ("admin", "admin"), ("unscoped", "manager"))
+        }
+        region = Region(code=tag, name="Synthetic")
+        m1 = Management(code=f"{tag}-1", name="Synthetic 1")
+        m2 = Management(code=f"{tag}-2", name="Synthetic 2")
+        session.add_all([region, m1, m2, *users.values()])
+        session.flush()
+        departments = [
+            Department(management_id=m.id, code=str(i), name=f"Synthetic {i}")
+            for i, m in enumerate([m1, m1, m2])
+        ]
+        session.add_all(departments)
+        session.flush()
+        crews = [
+            Crew(department_id=d.id, code=str(i), name=f"Crew {i}")
+            for i, d in enumerate([*departments, departments[0]])
+        ]
+        session.add_all(crews)
+        session.flush()
+        session.add_all([
+            UserScope(user_id=users["management"].id, management_id=m1.id),
+            UserScope(user_id=users["department"].id, department_id=departments[0].id),
+            UserScope(user_id=users["other"].id, management_id=m2.id),
+            CrewMember(user_id=users["specialist"].id, crew_id=crews[0].id),
+        ])
+        stations = [
+            Station(number=f"{tag}-{i}", name=f"Station {i}", address="Synthetic",
+                    region_id=region.id)
+            for i in range(5)
+        ]
+        session.add_all(stations)
+        session.flush()
+        now = datetime.now(UTC)
+        for i in range(3):
+            session.add(StationAssignment(
+                station_id=stations[i].id, crew_id=crews[i].id,
+                specialist_id=users["specialist"].id if i == 0 else None,
+                starts_at=now - timedelta(days=1),
+            ))
+        session.add(StationAssignment(
+            station_id=stations[3].id, crew_id=crews[0].id,
+            starts_at=now - timedelta(days=2), ends_at=now - timedelta(days=1),
+        ))
+        ids = [str(x.id) for x in stations]
+        foreign_crew = str(crews[2].id)
+        own_crew = str(crews[0].id)
+        user_id = users["specialist"].id
+        session.commit()
+
+    app = FastAPI()
+    auth = Authenticate(Verifier(), SqlAlchemyPrincipalRepository(engine, issuer))
+    app.include_router(organization_router(
+        ReadOrganization(SqlAlchemyOrganizationRepository(engine)), principal_dependency(auth)
+    ))
+
+    def headers(role):
+        return {"Authorization": f"Bearer {role}"}
+
+    with TestClient(app) as client:
+        for role, expected in {
+            "management": ids[:2], "department": ids[:1], "other": ids[2:3],
+            "specialist": ids[:1], "unscoped": [],
+        }.items():
+            response = client.get("/api/v1/stations", headers=headers(role))
+            assert response.status_code == 200
+            assert {x["id"] for x in response.json()["items"]} == set(expected)
+            assert response.json()["total"] == len(expected)
+        assert client.get("/api/v1/stations", headers=headers("admin")).status_code == 403
+        assert client.get("/api/v1/stations").status_code == 401
+        assert client.get(f"/api/v1/stations/{ids[2]}",
+                          headers=headers("management")).status_code == 404
+        assert client.get(f"/api/v1/stations/{ids[0]}",
+                          headers=headers("specialist")).status_code == 200
+        assert client.get(f"/api/v1/stations?crew_id={foreign_crew}",
+                          headers=headers("management")).json() == {"items": [], "total": 0}
+        assert client.get(f"/api/v1/stations?crew_id={own_crew}",
+                          headers=headers("management")).json()["total"] == 1
+        crew_page = client.get("/api/v1/organization/crews",
+                               headers=headers("management")).json()
+        assert crew_page["total"] == 3
+        assert sorted(x["station_count"] for x in crew_page["items"]) == [0, 1, 1]
+        assert client.get("/api/v1/organization/crews",
+                          headers=headers("specialist")).status_code == 403
+        # Removing scope/membership revokes access without a new token.
+        with Session(engine) as session:
+            membership = session.scalar(select(CrewMember).where(CrewMember.user_id == user_id))
+            membership.active = False
+            session.commit()
+        assert client.get("/api/v1/stations", headers=headers("specialist")).json()["total"] == 0
