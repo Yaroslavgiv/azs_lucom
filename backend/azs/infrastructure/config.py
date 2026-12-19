@@ -10,6 +10,10 @@ class Settings(BaseSettings):
     database_url: SecretStr
     environment: str = "development"
     docs_enabled: bool = False
+    oidc_issuer: str | None = None
+    oidc_audience: str = "azs-api"
+    oidc_client_id: str = "azs-api"
+    oidc_client_secret: SecretStr | None = None
 
     @field_validator("database_url")
     @classmethod
