@@ -1,5 +1,11 @@
 class MapMarkerContent {
-  MapMarkerContent({required this.title, this.description, this.hexColor = '#000000', this.fontName, this.fontNameDescription});
+  MapMarkerContent({
+    required this.title,
+    this.description,
+    this.hexColor = '#000000',
+    this.fontName,
+    this.fontNameDescription,
+  });
 
   String title;
   String? description;

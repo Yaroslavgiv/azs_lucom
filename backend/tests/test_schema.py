@@ -1,0 +1,721 @@
+import os
+from datetime import UTC, date, datetime
+from uuid import UUID, uuid4
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import inspect, select, text, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
+
+from azs.infrastructure.config import Settings
+from azs.infrastructure.database import build_engine
+from azs.infrastructure.models import (
+    Base,
+    Crew,
+    Department,
+    Equipment,
+    Maintenance,
+    Management,
+    ReferenceValue,
+    Region,
+    Role,
+    Station,
+    StationAssignment,
+    User,
+    UserScope,
+)
+
+
+@pytest.fixture(scope="module")
+def engine():
+    url = os.getenv("AZS_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("Dedicated PostgreSQL test database required")
+    settings = Settings(database_url=url, environment="test")
+    from sqlalchemy.engine import make_url
+
+    # Never perform destructive migration tests against a non-test database.
+    if not make_url(url).database.endswith("_test"):
+        pytest.fail("Migration tests require a database ending in _test")
+    instance = build_engine(settings)
+    assert set(inspect(instance).get_table_names()) <= {"alembic_version"}, "Test database must be empty"
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setenv("AZS_DATABASE_URL", url)
+        config = Config("alembic.ini")
+        command.upgrade(config, "head")
+        try:
+            yield instance
+        finally:
+            command.downgrade(config, "base")
+            assert set(inspect(instance).get_table_names()) <= {"alembic_version"}
+            command.upgrade(config, "head")
+            command.check(config)
+            assert "stations" in inspect(instance).get_table_names()
+            command.downgrade(config, "base")
+            instance.dispose()
+
+
+def test_schema_and_roles(engine):
+    assert set(Base.metadata.tables) <= set(inspect(engine).get_table_names())
+    with Session(engine) as session:
+        assert set(session.scalars(select(Role.code))) == {"specialist", "manager", "admin"}
+        assert session.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
+            "0007_request_workflow"
+        )
+
+
+@pytest.fixture
+def graph(engine):
+    with Session(engine) as session:
+        tag = uuid4().hex
+        region = Region(code=tag, name="Test")
+        management = Management(code=tag, name="Test")
+        session.add_all([region, management])
+        session.flush()
+        department = Department(management_id=management.id, code=tag, name="Test")
+        session.add(department)
+        session.flush()
+        crew = Crew(department_id=department.id, code=tag, name="Test")
+        user = User(identity_subject=tag, display_name="Test", role_code="specialist")
+        station = Station(number=tag, name="Test", address="Synthetic", region_id=region.id)
+        reference = ReferenceValue(kind="equipment", code=tag, name="Test")
+        session.add_all([crew, user, station, reference])
+        session.flush()
+        yield session, station, crew, user, reference
+        session.rollback()
+
+
+def assert_rejected(session, row):
+    with pytest.raises(IntegrityError), session.begin_nested():
+        session.add(row)
+        session.flush()
+
+
+def test_station_coordinate_and_foreign_key_constraints(graph):
+    session, station, _, _, _ = graph
+    assert_rejected(session, Station(
+        number=uuid4().hex, name="Bad", region_id=station.region_id,
+        latitude=91, longitude=30,
+    ))
+    assert_rejected(session, Station(
+        number=uuid4().hex, name="Bad", address="Test", region_id=uuid4(),
+    ))
+    assert_rejected(session, Station(
+        number=station.number, name="Duplicate", address="Test",
+        region_id=station.region_id,
+    ))
+
+
+def test_month_unique_and_completion(graph):
+    session, station, _, _, _ = graph
+    session.add(Maintenance(station_id=station.id, period_month=date(2027, 1, 1)))
+    session.flush()
+    assert_rejected(session, Maintenance(station_id=station.id, period_month=date(2027, 1, 1)))
+    assert_rejected(session, Maintenance(station_id=station.id, period_month=date(2027, 1, 2)))
+    assert_rejected(session, Maintenance(
+        station_id=station.id, period_month=date(2027, 2, 1), status="completed",
+    ))
+
+
+def test_assignment_overlap_and_station_match(graph):
+    session, station, crew, user, _ = graph
+    start = datetime(2027, 1, 1, tzinfo=UTC)
+    assignment = StationAssignment(
+        station_id=station.id, crew_id=crew.id, specialist_id=user.id, starts_at=start,
+    )
+    session.add(assignment)
+    session.flush()
+    assert_rejected(session, StationAssignment(
+        station_id=station.id, crew_id=crew.id, starts_at=start,
+    ))
+    other = Station(
+        number=uuid4().hex, name="Other", address="Synthetic", region_id=station.region_id,
+    )
+    session.add(other)
+    session.flush()
+    assert_rejected(session, Maintenance(
+        station_id=other.id, assignment_id=assignment.id, period_month=date(2027, 1, 1),
+    ))
+
+
+def test_scope_and_quantity_constraints(graph):
+    session, station, _, user, reference = graph
+    assert_rejected(session, UserScope(user_id=user.id))
+    assert_rejected(session, Equipment(
+        station_id=station.id, category_id=reference.id, model="Test", quantity=0,
+    ))
+
+
+def test_orm_version_detects_stale_update(engine):
+    with Session(engine) as first, Session(engine) as second:
+        region = Region(code=uuid4().hex, name="Original")
+        first.add(region)
+        first.commit()
+        copy = second.get(Region, region.id)
+        region.name = "First"
+        first.commit()
+        copy.name = "Stale"
+        with pytest.raises(StaleDataError):
+            second.commit()
+        second.rollback()
+        first.delete(region)
+        first.commit()
+
+
+
+def test_version_constraint_rejects_direct_sql(graph):
+    session, station, _, _, _ = graph
+    with pytest.raises(IntegrityError), session.begin_nested():
+        session.execute(update(Station).where(Station.id == station.id).values(version=0))
+
+
+def test_frozen_schema_matches_orm():
+    from sqlalchemy.dialects.postgresql import dialect
+    from sqlalchemy.schema import CreateIndex, CreateTable
+
+    from migrations.schema_v1 import Base as FrozenBase
+
+    assert set(Base.metadata.tables) == set(FrozenBase.metadata.tables) | {"request_commands"}
+    receipt = Base.metadata.tables["request_commands"]
+    assert set(receipt.columns.keys()) == {"id", "actor_id", "request_id", "payload_hash", "created_at"}
+    assert tuple(receipt.primary_key.columns.keys()) == ("id",)
+    pg = dialect()
+    for name, frozen in FrozenBase.metadata.tables.items():
+        table = Base.metadata.tables[name]
+        ddl = str(CreateTable(table).compile(dialect=pg))
+        if name in {"requests", "request_status_history"}:
+            assert "'assignment_exception'" in ddl
+            ddl = ddl.replace(",'assignment_exception'", "")
+        assert ddl == str(CreateTable(frozen).compile(dialect=pg))
+        assert {str(CreateIndex(index).compile(dialect=pg)) for index in table.indexes} == {
+            str(CreateIndex(index).compile(dialect=pg)) for index in frozen.indexes
+        }
+
+
+def test_database_role_scope_and_revocation(engine):
+    from azs.application.access import VerifiedIdentity
+    from azs.infrastructure.access import SqlAlchemyPrincipalRepository
+
+    subject = uuid4().hex
+    issuer = "https://local.test/realms/test"
+    repository = SqlAlchemyPrincipalRepository(engine, issuer)
+    with Session(engine) as session:
+        management = Management(code=subject, name="Synthetic")
+        user = User(identity_subject=subject, role_code="manager",
+                    display_name="Synthetic", status="approved")
+        session.add_all([management, user])
+        session.flush()
+        user_id, management_id = user.id, management.id
+        scope = UserScope(user_id=user_id, management_id=management_id)
+        session.add(scope)
+        session.commit()
+        scope_id = scope.id
+    try:
+        assert repository.find(VerifiedIdentity("wrong", subject)) is None
+        principal = repository.find(VerifiedIdentity(issuer, subject))
+        assert principal.role == "manager"
+        assert principal.permissions == frozenset({"profile.read", "organization.read", "station.read", "assignment.manage", "reference.read", "station.manage", "request.read", "request.create", "request.act"})
+        assert principal.management_ids == frozenset({management_id})
+        with Session(engine) as session:
+            user = session.get(User, user_id)
+            user.status = "disabled"
+            session.commit()
+        assert repository.find(VerifiedIdentity(issuer, subject)) is None
+    finally:
+        with Session(engine) as session:
+            session.delete(session.get(UserScope, scope_id))
+            session.delete(session.get(User, user_id))
+            session.delete(session.get(Management, management_id))
+            session.commit()
+
+
+def test_organization_scope_api(engine):
+    from datetime import timedelta
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from azs.application.access import Authenticate, VerifiedIdentity
+    from azs.application.organization import ReadOrganization
+    from azs.infrastructure.access import SqlAlchemyPrincipalRepository
+    from azs.infrastructure.models import CrewMember
+    from azs.infrastructure.organization import SqlAlchemyOrganizationRepository
+    from azs.presentation.access import principal_dependency
+    from azs.presentation.organization import organization_router
+
+    issuer = "https://local.test/realms/test"
+    tag = uuid4().hex
+
+    class Verifier:
+        def verify(self, token: str):
+            return VerifiedIdentity(issuer, f"{tag}-{token}", "2")
+
+    with Session(engine) as session:
+        users = {
+            label: User(identity_subject=f"{tag}-{label}", display_name=label,
+                        role_code=role, status="approved")
+            for label, role in (("management", "manager"), ("department", "manager"),
+                                ("other", "manager"), ("specialist", "specialist"),
+                                ("admin", "admin"), ("unscoped", "manager"))
+        }
+        region = Region(code=tag, name="Synthetic")
+        m1 = Management(code=f"{tag}-1", name="Synthetic 1")
+        m2 = Management(code=f"{tag}-2", name="Synthetic 2")
+        session.add_all([region, m1, m2, *users.values()])
+        session.flush()
+        departments = [
+            Department(management_id=m.id, code=str(i), name=f"Synthetic {i}")
+            for i, m in enumerate([m1, m1, m2])
+        ]
+        session.add_all(departments)
+        session.flush()
+        crews = [
+            Crew(department_id=d.id, code=str(i), name=f"Crew {i}")
+            for i, d in enumerate([*departments, departments[0]])
+        ]
+        session.add_all(crews)
+        session.flush()
+        session.add_all([
+            UserScope(user_id=users["management"].id, management_id=m1.id),
+            UserScope(user_id=users["department"].id, department_id=departments[0].id),
+            UserScope(user_id=users["other"].id, management_id=m2.id),
+            CrewMember(user_id=users["specialist"].id, crew_id=crews[0].id),
+        ])
+        stations = [
+            Station(number=f"{tag}-{i}", name=f"Station {i}", address="Synthetic",
+                    region_id=region.id)
+            for i in range(5)
+        ]
+        session.add_all(stations)
+        session.flush()
+        now = datetime.now(UTC)
+        for i in range(3):
+            session.add(StationAssignment(
+                station_id=stations[i].id, crew_id=crews[i].id,
+                specialist_id=users["specialist"].id if i == 0 else None,
+                starts_at=now - timedelta(days=1),
+            ))
+        session.add(StationAssignment(
+            station_id=stations[3].id, crew_id=crews[0].id,
+            starts_at=now - timedelta(days=2), ends_at=now - timedelta(days=1),
+        ))
+        ids = [str(x.id) for x in stations]
+        foreign_crew = str(crews[2].id)
+        own_crew = str(crews[0].id)
+        user_id = users["specialist"].id
+        session.commit()
+
+    app = FastAPI()
+    auth = Authenticate(Verifier(), SqlAlchemyPrincipalRepository(engine, issuer))
+    app.include_router(organization_router(
+        ReadOrganization(SqlAlchemyOrganizationRepository(engine)), principal_dependency(auth)
+    ))
+
+    def headers(role):
+        return {"Authorization": f"Bearer {role}"}
+
+    with TestClient(app) as client:
+        for role, expected in {
+            "management": ids[:2], "department": ids[:1], "other": ids[2:3],
+            "specialist": ids[:1], "unscoped": [],
+        }.items():
+            response = client.get("/api/v1/stations", headers=headers(role))
+            assert response.status_code == 200
+            assert {x["id"] for x in response.json()["items"]} == set(expected)
+            assert response.json()["total"] == len(expected)
+        assert client.get("/api/v1/stations", headers=headers("admin")).status_code == 403
+        assert client.get("/api/v1/stations").status_code == 401
+        assert client.get(f"/api/v1/stations/{ids[2]}",
+                          headers=headers("management")).status_code == 404
+        assert client.get(f"/api/v1/stations/{ids[0]}",
+                          headers=headers("specialist")).status_code == 200
+        assert client.get(f"/api/v1/stations?crew_id={foreign_crew}",
+                          headers=headers("management")).json() == {"items": [], "total": 0}
+        assert client.get(f"/api/v1/stations?crew_id={own_crew}",
+                          headers=headers("management")).json()["total"] == 1
+        crew_page = client.get("/api/v1/organization/crews",
+                               headers=headers("management")).json()
+        assert crew_page["total"] == 3
+        assert sorted(x["station_count"] for x in crew_page["items"]) == [0, 1, 1]
+        assert client.get("/api/v1/organization/crews",
+                          headers=headers("specialist")).status_code == 403
+        # Removing scope/membership revokes access without a new token.
+        with Session(engine) as session:
+            membership = session.scalar(select(CrewMember).where(CrewMember.user_id == user_id))
+            membership.active = False
+            session.commit()
+        assert client.get("/api/v1/stations", headers=headers("specialist")).json()["total"] == 0
+
+
+def test_assignment_transfer_atomic_history_and_policy(engine):
+    from datetime import timedelta
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from azs.application.access import Authenticate, VerifiedIdentity
+    from azs.application.assignments import ManageAssignments
+    from azs.infrastructure.access import SqlAlchemyPrincipalRepository
+    from azs.infrastructure.assignments import SqlAlchemyAssignmentRepository
+    from azs.infrastructure.models import AuditEvent, CrewMember
+    from azs.presentation.access import principal_dependency
+    from azs.presentation.assignments import assignment_router
+
+    issuer = "https://local.test/realms/test"
+    tag = uuid4().hex
+
+    class Verifier:
+        def verify(self, token: str):
+            return VerifiedIdentity(issuer, f"{tag}-{token}", "2")
+
+    with Session(engine) as session:
+        manager = User(identity_subject=f"{tag}-manager", display_name="Test manager",
+                       role_code="manager", status="approved")
+        specialist = User(identity_subject=f"{tag}-specialist", display_name="Test specialist",
+                          role_code="specialist", status="approved")
+        new_specialist = User(identity_subject=f"{tag}-new", display_name="Test new",
+                              role_code="specialist", status="approved")
+        region = Region(code=tag, name="Synthetic")
+        m1 = Management(code=f"{tag}-1", name="Synthetic 1")
+        m2 = Management(code=f"{tag}-2", name="Synthetic 2")
+        session.add_all([region, m1, m2, manager, specialist, new_specialist])
+        session.flush()
+        departments = [Department(management_id=m.id, code=tag, name="Synthetic")
+                       for m in (m1, m2)]
+        session.add_all(departments)
+        session.flush()
+        crews = [Crew(department_id=d.id, code=str(i), name="Synthetic")
+                 for i, d in enumerate([departments[0], departments[0], departments[1]])]
+        session.add_all(crews)
+        session.flush()
+        station = Station(number=tag, name="Synthetic", address="Synthetic", region_id=region.id)
+        session.add_all([
+            station, UserScope(user_id=manager.id, management_id=m1.id),
+            CrewMember(user_id=specialist.id, crew_id=crews[0].id),
+            CrewMember(user_id=new_specialist.id, crew_id=crews[1].id),
+        ])
+        session.flush()
+        assignment = StationAssignment(
+            station_id=station.id, crew_id=crews[0].id, specialist_id=specialist.id,
+            starts_at=datetime.now(UTC) - timedelta(days=1),
+        )
+        session.add(assignment)
+        session.flush()
+        station_id, previous_id, manager_id = station.id, assignment.id, manager.id
+        target_id, foreign_id, target_user_id = crews[1].id, crews[2].id, new_specialist.id
+        specialist_id = specialist.id
+        session.commit()
+
+    app = FastAPI()
+    auth = Authenticate(Verifier(), SqlAlchemyPrincipalRepository(engine, issuer))
+    app.include_router(assignment_router(
+        ManageAssignments(SqlAlchemyAssignmentRepository(engine)), principal_dependency(auth)
+    ))
+    path = f"/api/v1/stations/{station_id}/assignment"
+    command = {"expected_assignment_id": str(previous_id), "crew_id": str(target_id),
+               "specialist_id": str(target_user_id)}
+    headers = {"Authorization": "Bearer manager"}
+    with TestClient(app) as client:
+        assert client.get(path, headers=headers).json()["id"] == str(previous_id)
+        assert client.get(path, headers={"Authorization": "Bearer specialist"}).status_code == 403
+        assert client.post(path, headers=headers, json=command | {
+            "crew_id": str(foreign_id)
+        }).status_code == 404
+        assert client.post(path, headers=headers, json=command | {
+            "specialist_id": str(specialist_id)
+        }).status_code == 404
+        with Session(engine) as session:
+            maintenance = Maintenance(station_id=station_id, period_month=date(2027, 1, 1))
+            session.add(maintenance)
+            session.commit()
+            maintenance_id = maintenance.id
+        assert client.post(path, headers=headers, json=command).status_code == 409
+        with Session(engine) as session:
+            session.delete(session.get(Maintenance, maintenance_id))
+            session.commit()
+        result = client.post(path, headers=headers, json=command)
+        assert result.status_code == 200
+        new_id = result.json()["id"]
+        assert result.json()["crew_id"] == str(target_id)
+        assert client.post(path, headers=headers, json=command).status_code == 409
+        history = client.get(path + "/history", headers=headers).json()
+        assert [x["id"] for x in history] == [new_id, str(previous_id)]
+        assert history[0]["ends_at"] is None
+        assert history[1]["ends_at"] == history[0]["starts_at"]
+    with Session(engine) as session:
+        event = session.scalar(select(AuditEvent).where(AuditEvent.entity_id == station_id))
+        assert event.actor_id == manager_id and event.action == "assignment.transfer"
+        assert event.old_values["assignment_id"] == str(previous_id)
+        assert event.new_values["assignment_id"] == new_id
+
+
+def test_administration_permissions_and_reference_versions(engine):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from azs.application.access import Authenticate, VerifiedIdentity
+    from azs.application.administration import Administration
+    from azs.infrastructure.access import SqlAlchemyPrincipalRepository
+    from azs.infrastructure.administration import SqlAlchemyAdministrationRepository
+    from azs.infrastructure.models import AuditEvent
+    from azs.presentation.access import principal_dependency
+    from azs.presentation.administration import administration_router
+
+    tag = uuid4().hex
+    issuer = "https://local.test/realms/test"
+
+    class Verifier:
+        def verify(self, token: str):
+            return VerifiedIdentity(issuer, f"{tag}-{token}", "2")
+
+    with Session(engine) as session:
+        admin = User(identity_subject=f"{tag}-admin", display_name="Test admin",
+                     role_code="admin", status="approved")
+        specialist = User(identity_subject=f"{tag}-specialist", display_name="Test specialist",
+                          role_code="specialist", status="approved")
+        session.add_all([admin, specialist])
+        session.flush()
+        user_id, admin_id = specialist.id, admin.id
+        version = specialist.version
+        session.commit()
+
+    app = FastAPI()
+    auth = Authenticate(Verifier(), SqlAlchemyPrincipalRepository(engine, issuer))
+    app.include_router(administration_router(
+        Administration(SqlAlchemyAdministrationRepository(engine)), principal_dependency(auth)
+    ))
+    admin_headers = {"Authorization": "Bearer admin"}
+    specialist_headers = {"Authorization": "Bearer specialist"}
+    with TestClient(app) as client:
+        assert client.get("/api/v1/admin/users", headers=specialist_headers).status_code == 403
+        assert client.get("/api/v1/admin/users", headers=admin_headers).status_code == 200
+        command = {"role": "specialist", "status": "disabled", "expected_version": version}
+        assert client.patch(f"/api/v1/admin/users/{admin_id}", headers=admin_headers,
+                            json=command).status_code == 409
+        response = client.patch(f"/api/v1/admin/users/{user_id}", headers=admin_headers, json=command)
+        assert response.status_code == 200 and response.json()["status"] == "disabled"
+        assert client.get("/api/v1/references", headers=specialist_headers).status_code == 401
+        assert client.patch(f"/api/v1/admin/users/{user_id}", headers=admin_headers,
+                            json=command).status_code == 409
+        new = client.post("/api/v1/admin/references", headers=admin_headers,
+                          json={"kind": "test", "code": tag, "name": "First"})
+        assert new.status_code == 200
+        old_id = new.json()["id"]
+        assert client.post("/api/v1/admin/references", headers=admin_headers,
+                           json={"kind": "test", "code": tag, "name": "Duplicate"}).status_code == 409
+        revised = client.post(f"/api/v1/admin/references/{old_id}/revision", headers=admin_headers,
+                              json={"name": "Second", "expected_version": new.json()["version"]})
+        assert revised.status_code == 200 and revised.json()["revision"] == 2
+        new_id = revised.json()["id"]
+        assert old_id != new_id
+        result = client.get("/api/v1/references?kind=test", headers=admin_headers).json()
+        assert any(x["id"] == new_id for x in result["items"])
+        assert all(x["id"] != old_id for x in result["items"])
+        assert client.post(f"/api/v1/admin/references/{new_id}/archive", headers=admin_headers,
+                           json={"expected_version": revised.json()["version"]}).status_code == 200
+    with Session(engine) as session:
+        rows = list(session.scalars(select(ReferenceValue).where(ReferenceValue.code == tag)))
+        assert sorted((row.revision, row.name, row.active) for row in rows) == [
+            (1, "First", False), (2, "Second", False)
+        ]
+        audit = list(session.scalars(select(AuditEvent).where(AuditEvent.actor_id == admin_id)))
+        assert {event.action for event in audit} == {
+            "user.update_access", "reference.create", "reference.revise", "reference.archive"
+        }
+
+
+def test_station_catalog_integrity_and_scope(engine):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from azs.application.access import Authenticate, VerifiedIdentity
+    from azs.application.organization import ReadOrganization
+    from azs.application.requests import ManageRequests
+    from azs.application.stations import ManageStations
+    from azs.infrastructure.access import SqlAlchemyPrincipalRepository
+    from azs.infrastructure.models import (
+        AuditEvent,
+        CrewMember,
+        Notification,
+        Request,
+        RequestCommand,
+        RequestStatusHistory,
+    )
+    from azs.infrastructure.organization import SqlAlchemyOrganizationRepository
+    from azs.infrastructure.requests import SqlAlchemyRequestRepository
+    from azs.infrastructure.stations import SqlAlchemyStationRepository
+    from azs.presentation.access import principal_dependency
+    from azs.presentation.organization import organization_router
+    from azs.presentation.requests import request_router
+    from azs.presentation.stations import station_router
+
+    tag = uuid4().hex
+    issuer = "https://local.test/realms/test"
+
+    class Verifier:
+        def verify(self, token: str):
+            return VerifiedIdentity(issuer, f"{tag}-{token}", "2")
+
+    with Session(engine) as session:
+        manager = User(identity_subject=f"{tag}-manager", display_name="Test manager",
+                       role_code="manager", status="approved")
+        specialist = User(identity_subject=f"{tag}-specialist", display_name="Test specialist",
+                          role_code="specialist", status="approved")
+        other = User(identity_subject=f"{tag}-other", display_name="Other manager",
+                     role_code="manager", status="approved")
+        region = Region(code=tag, name="Synthetic region")
+        management = Management(code=tag, name="Synthetic management")
+        category = ReferenceValue(kind="request_category", code=tag, name="Synthetic category")
+        session.add_all([manager, specialist, other, region, management, category])
+        session.flush()
+        department = Department(management_id=management.id, code=tag, name="Synthetic department")
+        session.add(department)
+        session.flush()
+        crew = Crew(department_id=department.id, code=tag, name="Synthetic crew")
+        session.add(crew)
+        session.flush()
+        session.add_all([
+            UserScope(user_id=manager.id, management_id=management.id),
+            CrewMember(user_id=specialist.id, crew_id=crew.id),
+        ])
+        manager_id, crew_id, specialist_id, region_id = manager.id, crew.id, specialist.id, region.id
+        category_id = category.id
+        session.commit()
+
+    app = FastAPI()
+    auth = principal_dependency(Authenticate(Verifier(), SqlAlchemyPrincipalRepository(engine, issuer)))
+    app.include_router(organization_router(ReadOrganization(SqlAlchemyOrganizationRepository(engine)), auth))
+    app.include_router(station_router(ManageStations(SqlAlchemyStationRepository(engine)), auth))
+    app.include_router(request_router(ManageRequests(SqlAlchemyRequestRepository(engine)), auth))
+    manager_headers = {"Authorization": "Bearer manager"}
+    specialist_headers = {"Authorization": "Bearer specialist"}
+    other_headers = {"Authorization": "Bearer other"}
+    payload = {
+        "number": tag, "name": "Synthetic station", "address": f"Synthetic {tag}",
+        "latitude": 12.345, "longitude": -156.78, "region_id": str(region_id),
+        "manager_contact": None, "input_method": "coordinates",
+        "crew_id": str(crew_id), "specialist_id": str(specialist_id),
+    }
+    with TestClient(app) as client:
+        assert client.post("/api/v1/stations", headers=specialist_headers, json=payload).status_code == 403
+        assert client.post("/api/v1/stations", headers=other_headers, json=payload).status_code == 404
+        assert client.post("/api/v1/stations", headers=manager_headers,
+                           json=payload | {"latitude": 91}).status_code == 422
+        result = client.post("/api/v1/stations", headers=manager_headers, json=payload)
+        assert result.status_code == 201, result.text
+        card = result.json()
+        station_id = card["id"]
+        assert card["crew_id"] == str(crew_id) and card["specialist_id"] == str(specialist_id)
+        assert client.get(f"/api/v1/stations/{station_id}/card", headers=other_headers).status_code == 404
+        assert client.get(f"/api/v1/stations/{station_id}/card", headers=specialist_headers).json() == card
+        assert client.get(f"/api/v1/stations?crew_id={crew_id}", headers=manager_headers).json()["total"] == 1
+        page = client.get(f"/api/v1/stations?region_id={region_id}", headers=specialist_headers).json()
+        assert page["total"] == 1 and page["items"][0]["latitude"] == payload["latitude"]
+        assert page["items"][0]["longitude"] == payload["longitude"]
+        assert client.get(f"/api/v1/stations?region_id={uuid4()}",
+                          headers=specialist_headers).json()["total"] == 0
+        assert client.get(f"/api/v1/stations?region_id={region_id}",
+                          headers=other_headers).json()["total"] == 0
+        for changes in [
+            {"number": tag.upper(), "address": "Distinct", "latitude": 33},
+            {"number": f"{tag}-2", "address": payload["address"].upper(), "latitude": 33},
+            {"number": f"{tag}-3", "address": "Distinct", "latitude": 12.34501},
+        ]:
+            assert client.post("/api/v1/stations", headers=manager_headers,
+                               json=payload | changes).status_code == 409
+        create = {"command_id": str(uuid4()), "category_id": str(category_id), "description": "Synthetic work"}
+        work_path = f"/api/v1/stations/{station_id}/requests"
+        created = client.post(work_path, headers=manager_headers, json=create)
+        assert created.status_code == 201, created.text
+        work = created.json()
+        assert work["status"] == "new" and work["assignee_id"] == str(specialist_id)
+        assert client.post(work_path, headers=manager_headers, json=create).json()["id"] == work["id"]
+        assert client.post(work_path, headers=manager_headers,
+                           json=create | {"description": "Different"}).status_code == 409
+        assert client.get(work_path, headers=other_headers).status_code == 404
+        assert client.get(work_path, headers=specialist_headers).json()["total"] == 1
+        command_path = f"/api/v1/requests/{work['id']}/commands"
+        invalid = {"command_id": str(uuid4()), "expected_version": work["version"], "action": "accept"}
+        assert client.post(command_path, headers=manager_headers, json=invalid).status_code == 409
+        for role, action, status, comment in [
+            (specialist_headers, "start", "in_progress", None),
+            (specialist_headers, "submit", "review", "Synthetic result"),
+            (manager_headers, "return", "returned", "Clarify result"),
+            (specialist_headers, "start", "in_progress", None),
+            (specialist_headers, "submit", "review", "Corrected result"),
+            (manager_headers, "accept", "closed", None),
+        ]:
+            command = {"command_id": str(uuid4()), "expected_version": work["version"],
+                       "action": action, "text": comment}
+            response = client.post(command_path, headers=role, json=command)
+            assert response.status_code == 200, response.text
+            work = response.json()
+            assert work["status"] == status
+            assert client.post(command_path, headers=role, json=command).json()["version"] == work["version"]
+        detail = client.get(f"/api/v1/requests/{work['id']}", headers=manager_headers).json()
+        assert len(detail["history"]) == 7
+        assert detail["comments"][0]["body"] == "Clarify result"
+        assert detail["request"]["result"] == "Corrected result"
+        with Session(engine) as session:
+            assignment = session.scalar(select(StationAssignment).where(
+                StationAssignment.station_id == UUID(station_id)
+            ))
+            assignment.specialist_id = None
+            session.commit()
+        exception = client.post(work_path, headers=manager_headers, json=create | {
+            "command_id": str(uuid4()), "description": "Unassigned synthetic request",
+        })
+        assert exception.status_code == 201 and exception.json()["status"] == "assignment_exception"
+        assert exception.json()["assignee_id"] is None
+        exception_id = UUID(exception.json()["id"])
+        with Session(engine) as session:
+            notice = session.scalar(select(Notification).where(Notification.request_id == exception_id))
+            assert notice.recipient_id == manager_id and notice.event_type == "request.assignment_exception"
+            # Cleanup only the synthetic exception fixture: downgrade intentionally refuses loss of
+            # assignment-exception history on any database containing such records.
+            session.delete(notice)
+            session.flush()
+            for model in [RequestCommand, RequestStatusHistory]:
+                for item in session.scalars(select(model).where(model.request_id == exception_id)):
+                    session.delete(item)
+            session.flush()
+            session.delete(session.get(Request, exception_id))
+            assignment = session.scalar(select(StationAssignment).where(
+                StationAssignment.station_id == UUID(station_id)
+            ))
+            assignment.specialist_id = specialist_id
+            session.commit()
+        edit = payload | {"expected_version": card["version"], "name": "Updated"}
+        change = client.patch(f"/api/v1/stations/{station_id}", headers=manager_headers, json=edit)
+        assert change.status_code == 200 and change.json()["version"] > card["version"]
+        assert client.patch(f"/api/v1/stations/{station_id}", headers=manager_headers,
+                            json=edit).status_code == 409
+        new_version = change.json()["version"]
+        with Session(engine) as session:
+            session.add(Maintenance(station_id=UUID(station_id), period_month=date(2027, 1, 1)))
+            session.commit()
+        assert client.post(f"/api/v1/stations/{station_id}/archive", headers=manager_headers,
+                           json={"expected_version": new_version}).status_code == 409
+        with Session(engine) as session:
+            maintenance = session.scalar(select(Maintenance).where(
+                Maintenance.station_id == UUID(station_id)
+            ))
+            session.delete(maintenance)
+            session.commit()
+        assert client.post(f"/api/v1/stations/{station_id}/archive", headers=manager_headers,
+                           json={"expected_version": new_version}).status_code == 204
+        assert client.get(f"/api/v1/stations/{station_id}/card", headers=manager_headers).status_code == 404
+        assert client.get("/api/v1/stations", headers=specialist_headers).json()["total"] == 0
+    with Session(engine) as session:
+        audit = list(session.scalars(select(AuditEvent).where(AuditEvent.actor_id == manager_id)))
+        assert {event.action for event in audit if event.entity_type == "station"} == {
+            "station.create", "station.update", "station.archive"
+        }
+        assert next(event for event in audit if event.action == "station.create").new_values[
+            "input_method"
+        ] == "coordinates"
+        archived = session.get(Station, UUID(station_id))
+        assert not archived.active

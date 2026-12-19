@@ -15,7 +15,7 @@ class MapButton {
     required this.onTap,
     this.height,
     this.width,
-    this.decoration
+    this.decoration,
   });
 
   Map<String, dynamic> toMap() => <String, dynamic>{
@@ -29,10 +29,14 @@ class MapButton {
       };
 }
 
-class MapButtonDecoration{
+class MapButtonDecoration {
   int? borderRadius;
   Color? backgroundColor;
   Color? textColor;
 
-  MapButtonDecoration({this.borderRadius, this.backgroundColor, this.textColor});
+  MapButtonDecoration({
+    this.borderRadius,
+    this.backgroundColor,
+    this.textColor,
+  });
 }

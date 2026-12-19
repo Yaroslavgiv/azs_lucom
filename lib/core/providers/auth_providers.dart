@@ -31,10 +31,7 @@ final currentUserProfileProvider = StreamProvider<UserProfile?>((ref) {
         return Stream<UserProfile?>.value(null);
       }
       final profiles = ref.watch(userProfileRepositoryProvider);
-      return profiles.watchEnsuredProfile(
-        userId: user.id,
-        email: user.email,
-      );
+      return profiles.watchEnsuredProfile(userId: user.id, email: user.email);
     },
     loading: () => Stream<UserProfile?>.value(null),
     error: (_, _) => Stream<UserProfile?>.value(null),

@@ -1,9 +1,7 @@
 import 'dart:convert';
 
-import 'package:latlong2/latlong.dart';
 import 'package:ntk_map_view/ntk_map_view.dart';
 import 'package:ntk_map_view/src/mobile/ntk_map_view_state_mobile.dart';
-import 'package:ntk_map_view/src/models/map_camera_state.dart';
 
 ///NtkMapController for mobile versions of app
 class NtkMapControllerPlatform implements NtkMapController {
@@ -42,8 +40,10 @@ class NtkMapControllerPlatform implements NtkMapController {
   ///and callbacks [acts]
 
   @override
-  Future<MapMarker> addMarker(
-      {required MapMarker marker, bool noCluster = false}) async {
+  Future<MapMarker> addMarker({
+    required MapMarker marker,
+    bool noCluster = false,
+  }) async {
     List<String> buttIds = <String>[];
 
     if (marker.popup?.buttons != null && marker.popup!.buttons!.isNotEmpty) {
@@ -101,7 +101,8 @@ class NtkMapControllerPlatform implements NtkMapController {
   @override
   Future<void> updateCurrentPosition(LatLng point, double accuracy) async {
     await NtkMapViewState.controller.runJavaScript(
-        '_updateCurrentPosition(${point.latitude}, ${point.longitude}, $accuracy)');
+      '_updateCurrentPosition(${point.latitude}, ${point.longitude}, $accuracy)',
+    );
   }
 
   @override
@@ -127,8 +128,10 @@ class NtkMapControllerPlatform implements NtkMapController {
   }
 
   @override
-  Future<void> loadFontFromAsset(
-      {required String fontName, required String fontPath}) async {
+  Future<void> loadFontFromAsset({
+    required String fontName,
+    required String fontPath,
+  }) async {
     await NtkMapViewState.controller
         .runJavaScript("_setNewFont('$fontName', '$fontPath')");
   }

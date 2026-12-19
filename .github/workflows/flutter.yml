@@ -21,6 +21,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Set up Java 17 for Gradle
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -54,4 +60,9 @@ jobs:
         run: flutter test --coverage
 
       - name: Build Android debug APK
-        run: flutter build apk --debug
+        run: |
+          flutter config --jdk-dir="$JAVA_HOME"
+          flutter build apk --debug
+
+      - name: Build isolated Flutter web client
+        run: sh scripts/build_local_web.sh

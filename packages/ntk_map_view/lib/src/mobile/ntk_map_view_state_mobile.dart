@@ -134,8 +134,7 @@ class NtkMapViewState extends State<NtkMapView> {
           _handleBridgeMessage(message.message.toString());
         },
       )
-      ..loadFlutterAsset(widget.mapPath)
-          .then(
+      ..loadFlutterAsset(widget.mapPath).then(
         (_) {
           // Внедряем обработчики как на веб-версии (window.parent) — в WebView window.parent === window
           controller.runJavaScript("""
@@ -155,13 +154,17 @@ class NtkMapViewState extends State<NtkMapView> {
             window.parent.customCl = window.customCl;
           """);
           controller.runJavaScript("console.log('HELLO From Flutter!!')");
-          Future<void>.delayed(Duration(milliseconds: 500)).then((_) =>
-              controller.runJavaScript("_updateMapStyle('${getStyleUrl()}')"));
+          Future<void>.delayed(Duration(milliseconds: 500)).then(
+            (_) =>
+                controller.runJavaScript("_updateMapStyle('${getStyleUrl()}')"),
+          );
           // Даём время загрузиться новому стилю карты (setStyle асинхронный) перед тем как считать карту готовой
-          Future<void>.delayed(Duration(milliseconds: 1500)).then((_) =>
-              WidgetsBinding.instance.addPostFrameCallback((_) => widget
-                  .onCreateEnd
-                  ?.call(widget.controller! as NtkMapControllerPlatform)));
+          Future<void>.delayed(Duration(milliseconds: 1500)).then(
+            (_) => WidgetsBinding.instance.addPostFrameCallback(
+              (_) => widget.onCreateEnd
+                  ?.call(widget.controller! as NtkMapControllerPlatform),
+            ),
+          );
           controller.setOnConsoleMessage((JavaScriptConsoleMessage message) {
             _handleBridgeMessage(message.message.toString());
           });
@@ -186,8 +189,11 @@ class NtkMapViewState extends State<NtkMapView> {
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final Size screen = MediaQuery.of(context).size;
-        final double width = constraints.maxWidth.isFinite ? constraints.maxWidth : screen.width;
-        final double height = constraints.maxHeight.isFinite ? constraints.maxHeight : screen.height;
+        final double width =
+            constraints.maxWidth.isFinite ? constraints.maxWidth : screen.width;
+        final double height = constraints.maxHeight.isFinite
+            ? constraints.maxHeight
+            : screen.height;
 
         return SizedBox(
           width: width,

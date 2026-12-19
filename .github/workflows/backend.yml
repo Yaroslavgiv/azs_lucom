@@ -1,0 +1,79 @@
+name: Backend CI
+
+on:
+  pull_request:
+    paths:
+      - 'backend/**'
+      - '.github/workflows/backend.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - '.github/workflows/backend.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: azs_test
+          POSTGRES_PASSWORD: local_ci_only
+          POSTGRES_DB: azs_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U azs_test -d azs_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      AZS_TEST_DATABASE_URL: postgresql+psycopg://azs_test:local_ci_only@localhost:5432/azs_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install '.[test]'
+      - run: ruff check .
+      - run: pytest
+      - run: docker build -t azs-backend:ci .
+
+  local-oidc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install '.[test]'
+      - name: Generate isolated test environment
+        run: |
+          sh keycloak/init-local.sh
+          echo '127.0.0.1 keycloak.azs.test api.azs.test' | sudo tee -a /etc/hosts
+      - name: Start local TLS stack
+        run: docker compose --env-file .env.local -p azs-ci-auth -f compose.yaml -f compose.keycloak.yaml up -d --build
+      - name: Check real realm and protected API
+        run: python keycloak/smoke.py
+      - name: Verify PKCE, MFA, application RBAC and revocation
+        run: python keycloak/e2e.py
+      - name: Diagnose isolated stack on failure
+        if: failure()
+        run: |
+          docker compose --env-file .env.local -p azs-ci-auth -f compose.yaml -f compose.keycloak.yaml ps -a
+          docker compose --env-file .env.local -p azs-ci-auth -f compose.yaml -f compose.keycloak.yaml logs --no-color --tail=100 api keycloak | python keycloak/redact_logs.py
+      - name: Remove isolated test stack
+        if: always()
+        run: docker compose --env-file .env.local -p azs-ci-auth -f compose.yaml -f compose.keycloak.yaml down -v

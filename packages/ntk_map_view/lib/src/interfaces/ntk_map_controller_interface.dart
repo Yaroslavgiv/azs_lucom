@@ -17,7 +17,8 @@ abstract class NtkMapController {
   ///Create a controller for platform
   static NtkMapController init(String? viewId) {
     return NtkMapControllerPlatform(
-        viewId: viewId ?? createUniqueUid(count: 6));
+      viewId: viewId ?? createUniqueUid(count: 6),
+    );
   }
 
   ///viewId of frame
@@ -47,8 +48,10 @@ abstract class NtkMapController {
   ///with [title]
   ///buttons with [names]
   ///and callbacks [acts]
-  Future<MapMarker> addMarker(
-      {required MapMarker marker, bool noCluster = false});
+  Future<MapMarker> addMarker({
+    required MapMarker marker,
+    bool noCluster = false,
+  });
 
   ///Create polyline on List of [points] (also clear all previous polyline)
   Future<MapPolyline> addPolyline({required MapPolyline polyline});
@@ -73,6 +76,8 @@ abstract class NtkMapController {
   ///Remove [marker]
   Future<void> removeMarker({required MapMarker marker});
 
-  Future<void> loadFontFromAsset(
-      {required String fontName, required String fontPath});
+  Future<void> loadFontFromAsset({
+    required String fontName,
+    required String fontPath,
+  });
 }
