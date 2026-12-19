@@ -67,6 +67,8 @@ jobs:
         run: docker compose --env-file .env.local -p azs-ci-auth -f compose.yaml -f compose.keycloak.yaml up -d --build
       - name: Check real realm and protected API
         run: python keycloak/smoke.py
+      - name: Verify PKCE, MFA, application RBAC and revocation
+        run: python keycloak/e2e.py
       - name: Diagnose isolated stack on failure
         if: failure()
         run: |
