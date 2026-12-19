@@ -1,6 +1,7 @@
 import 'package:flutter_appauth/flutter_appauth.dart';
 
 import '../../core/services/backend_api.dart';
+import '../../core/models/backend_organization.dart';
 
 abstract interface class IdentitySession {
   Future<TokenResponse> signIn({required bool mfa});
@@ -115,7 +116,37 @@ class BackendSession {
     return value;
   }
 
-  Future<BackendProfile> refreshProfile() async {
+  Future<BackendProfile> refreshProfile() => _authorized(_api.fetchProfile);
+
+  Future<ResultPage<StationSummary>> fetchStations({
+    String? crewId,
+    String? managementId,
+    String? departmentId,
+    int offset = 0,
+  }) => _authorized(
+    (token) => _api.fetchStations(
+      token,
+      crewId: crewId,
+      managementId: managementId,
+      departmentId: departmentId,
+      offset: offset,
+    ),
+  );
+
+  Future<ResultPage<CrewSummary>> fetchCrews({
+    String? managementId,
+    String? departmentId,
+    int offset = 0,
+  }) => _authorized(
+    (token) => _api.fetchCrews(
+      token,
+      managementId: managementId,
+      departmentId: departmentId,
+      offset: offset,
+    ),
+  );
+
+  Future<T> _authorized<T>(Future<T> Function(String) request) async {
     final tokens = _tokens;
     if (tokens == null || expired) {
       clear();
@@ -131,9 +162,9 @@ class BackendSession {
         // Replace the entire token response; never reuse an old refresh token.
         _tokens = await _identity.refresh(refreshToken);
       }
-      final profile = await _api.fetchProfile(_accessToken(_tokens!));
+      final result = await request(_accessToken(_tokens!));
       _lastActivity = _clock();
-      return profile;
+      return result;
     } catch (_) {
       clear();
       rethrow;
