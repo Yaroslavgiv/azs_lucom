@@ -1,0 +1,13 @@
+# Optional loopback-only browser UI. Build ../build/web-local first.
+services:
+  web:
+    image: nginx:1.28-alpine
+    volumes:
+      - ../build/web-local:/usr/share/nginx/html:ro
+      - ./keycloak/web-nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./.local-tls/web.pem:/certs/web.pem:ro
+      - ./.local-tls/web-key.pem:/certs/web-key.pem:ro
+    ports:
+      - "127.0.0.1:9443:9443"
+    depends_on:
+      - api

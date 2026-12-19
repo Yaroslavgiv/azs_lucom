@@ -21,21 +21,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Set up Java 17 for Gradle
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.47.0
           channel: stable
           cache: true
-
-      - name: Set up Java 17
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Select Java for Flutter Android builds
-        run: flutter config --jdk-dir="$JAVA_HOME"
 
       - name: Verify self-contained dependencies
         run: |
@@ -54,12 +51,7 @@ jobs:
         run: flutter pub get
 
       - name: Verify formatting
-        id: format
-        continue-on-error: true
-        run: |
-          dart format lib test packages
-          git diff -- lib test packages
-          git diff --exit-code -- lib test packages
+        run: dart format --output=none --set-exit-if-changed lib test packages
 
       - name: Analyze
         run: flutter analyze --fatal-infos
@@ -68,8 +60,9 @@ jobs:
         run: flutter test --coverage
 
       - name: Build Android debug APK
-        run: flutter build apk --debug
+        run: |
+          flutter config --jdk-dir="$JAVA_HOME"
+          flutter build apk --debug
 
-      - name: Enforce formatting gate
-        if: ${{ always() && steps.format.outcome == 'failure' }}
-        run: exit 1
+      - name: Build isolated Flutter web client
+        run: sh scripts/build_local_web.sh
