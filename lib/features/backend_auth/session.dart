@@ -2,6 +2,7 @@ import 'package:flutter_appauth/flutter_appauth.dart';
 
 import '../../core/services/backend_api.dart';
 import '../../core/models/backend_organization.dart';
+import '../../core/models/backend_assignment.dart';
 
 abstract interface class IdentitySession {
   Future<TokenResponse> signIn({required bool mfa});
@@ -146,6 +147,30 @@ class BackendSession {
     ),
   );
 
+  Future<AssignmentRecord> fetchAssignment(String stationId) =>
+      _authorized((token) => _api.fetchAssignment(token, stationId));
+
+  Future<List<AssignmentRecord>> fetchAssignmentHistory(String stationId) =>
+      _authorized((token) => _api.fetchAssignmentHistory(token, stationId));
+
+  Future<List<AssignmentTarget>> fetchSpecialists(String crewId) =>
+      _authorized((token) => _api.fetchSpecialists(token, crewId));
+
+  Future<AssignmentRecord> transferAssignment(
+    String stationId,
+    String expectedAssignmentId,
+    String crewId,
+    String specialistId,
+  ) => _authorized(
+    (token) => _api.transferAssignment(
+      token,
+      stationId,
+      expectedAssignmentId,
+      crewId,
+      specialistId,
+    ),
+  );
+
   Future<T> _authorized<T>(Future<T> Function(String) request) async {
     final tokens = _tokens;
     if (tokens == null || expired) {
@@ -165,6 +190,9 @@ class BackendSession {
       final result = await request(_accessToken(_tokens!));
       _lastActivity = _clock();
       return result;
+    } on BackendApiException catch (error) {
+      if (error.statusCode != 409) clear();
+      rethrow;
     } catch (_) {
       clear();
       rethrow;

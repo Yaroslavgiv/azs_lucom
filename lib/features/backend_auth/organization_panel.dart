@@ -16,6 +16,7 @@ class OrganizationPanel extends StatelessWidget {
     required this.onReset,
     required this.onCrewPage,
     required this.onStationPage,
+    this.onStation,
   });
 
   final ResultPage<CrewSummary>? crews;
@@ -29,6 +30,7 @@ class OrganizationPanel extends StatelessWidget {
   final VoidCallback onReset;
   final ValueChanged<int> onCrewPage;
   final ValueChanged<int> onStationPage;
+  final ValueChanged<StationSummary>? onStation;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -84,6 +86,8 @@ class OrganizationPanel extends StatelessWidget {
         ListTile(
           title: Text('${station.number} — ${station.name}'),
           subtitle: Text(station.address ?? 'Адрес не указан'),
+          onTap: onStation == null ? null : () => onStation!(station),
+          trailing: onStation == null ? null : const Icon(Icons.edit),
         ),
       _paging(stationOffset, stations.total, onStationPage),
     ],

@@ -9,6 +9,7 @@ import '../../core/services/backend_api.dart';
 import 'session.dart';
 import '../../core/models/backend_organization.dart';
 import 'organization_panel.dart';
+import 'assignment_editor.dart';
 
 final backendSessionProvider = Provider<BackendSession>((ref) {
   const issuer = String.fromEnvironment('AZS_OIDC_ISSUER');
@@ -179,6 +180,17 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
     }
   }
 
+  Future<void> _editAssignment(StationSummary station) async {
+    if (_busy) return;
+    final session = ref.read(backendSessionProvider);
+    await Navigator.of(context).push(
+      MaterialPageRoute<bool>(
+        builder: (_) => AssignmentEditor(session: session, station: station),
+      ),
+    );
+    if (mounted) await _execute(session.refreshProfile);
+  }
+
   @override
   Widget build(BuildContext context) {
     final profile = _profile;
@@ -258,6 +270,10 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
                           ref.read(backendSessionProvider).refreshProfile,
                         );
                       },
+                      onStation:
+                          profile.permissions.contains('assignment.manage')
+                          ? _editAssignment
+                          : null,
                       onStationPage: (offset) {
                         _stationOffset = offset;
                         _execute(
