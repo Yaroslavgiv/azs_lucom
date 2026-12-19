@@ -57,7 +57,9 @@ class ManagerRequestsPage extends ConsumerWidget {
                       for (final item in items)
                         DataRow(
                           cells: [
-                            DataCell(Text('№ ${item.id} / ${item.stationNumber}')),
+                            DataCell(
+                              Text('№ ${item.id} / ${item.stationNumber}'),
+                            ),
                             DataCell(Text(item.requestType)),
                             DataCell(
                               SizedBox(

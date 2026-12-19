@@ -94,8 +94,9 @@ class _MapPageState extends ConsumerState<MapPage> {
           _allStations = stations;
           _statuses = statuses;
           _spbCount = stations.where((s) => s.region == regionSpb).length;
-          _novgorodCount =
-              stations.where((s) => s.region == regionNovgorod).length;
+          _novgorodCount = stations
+              .where((s) => s.region == regionNovgorod)
+              .length;
         });
       }
 
