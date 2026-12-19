@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, ForeignKey, Integer, MetaData, Uuid, func, text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, MetaData, Uuid, func, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, declared_attr, mapped_column
 
 
@@ -32,7 +32,10 @@ class Tracked(Identity):
     updated_by: Mapped[UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
     )
-    version: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"))
+    version: Mapped[int] = mapped_column(
+        Integer, CheckConstraint("version > 0", name="positive_version"),
+        default=1, server_default=text("1"),
+    )
 
     @declared_attr.directive
     def __mapper_args__(cls):

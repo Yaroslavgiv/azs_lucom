@@ -70,10 +70,7 @@ class _ManagerAdminPageState extends ConsumerState<ManagerAdminPage>
     try {
       await ref
           .read(userProfileRepositoryProvider)
-          .rejectRegistration(
-            userId: request.id,
-            reviewerId: reviewer.id,
-          );
+          .rejectRegistration(userId: request.id, reviewerId: reviewer.id);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('${request.displayName}: заявка отклонена')),
@@ -103,11 +100,7 @@ class _ManagerAdminPageState extends ConsumerState<ManagerAdminPage>
     try {
       await ref
           .read(userProfileRepositoryProvider)
-          .updateUserRole(
-            userId: user.id,
-            role: role,
-            reviewerId: reviewer.id,
-          );
+          .updateUserRole(userId: user.id, role: role, reviewerId: reviewer.id);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('${user.email}: роль ${role.labelRu}')),
@@ -211,8 +204,7 @@ class _ManagerAdminPageState extends ConsumerState<ManagerAdminPage>
                 ),
                 IconButton(
                   tooltip: 'Выйти',
-                  onPressed: () =>
-                      ref.read(authRepositoryProvider).signOut(),
+                  onPressed: () => ref.read(authRepositoryProvider).signOut(),
                   icon: const Icon(Icons.logout),
                 ),
               ],

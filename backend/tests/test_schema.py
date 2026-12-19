@@ -1,11 +1,11 @@
 import os
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from uuid import uuid4
 
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import inspect, select, text
+from sqlalchemy import inspect, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
@@ -13,8 +13,19 @@ from sqlalchemy.orm.exc import StaleDataError
 from azs.infrastructure.config import Settings
 from azs.infrastructure.database import build_engine
 from azs.infrastructure.models import (
-    Base, Crew, Department, Management, Maintenance, Region, Role, Station,
-    StationAssignment, User, UserScope, ReferenceValue, Equipment,
+    Base,
+    Crew,
+    Department,
+    Equipment,
+    Maintenance,
+    Management,
+    ReferenceValue,
+    Region,
+    Role,
+    Station,
+    StationAssignment,
+    User,
+    UserScope,
 )
 
 
@@ -41,6 +52,7 @@ def engine():
             command.downgrade(config, "base")
             assert set(inspect(instance).get_table_names()) <= {"alembic_version"}
             command.upgrade(config, "head")
+            command.check(config)
             assert "stations" in inspect(instance).get_table_names()
             command.downgrade(config, "base")
             instance.dispose()
@@ -77,10 +89,9 @@ def graph(engine):
 
 
 def assert_rejected(session, row):
-    with pytest.raises(IntegrityError):
-        with session.begin_nested():
-            session.add(row)
-            session.flush()
+    with pytest.raises(IntegrityError), session.begin_nested():
+        session.add(row)
+        session.flush()
 
 
 def test_station_coordinate_and_foreign_key_constraints(graph):
@@ -111,7 +122,7 @@ def test_month_unique_and_completion(graph):
 
 def test_assignment_overlap_and_station_match(graph):
     session, station, crew, user, _ = graph
-    start = datetime(2027, 1, 1, tzinfo=timezone.utc)
+    start = datetime(2027, 1, 1, tzinfo=UTC)
     assignment = StationAssignment(
         station_id=station.id, crew_id=crew.id, specialist_id=user.id, starts_at=start,
     )
@@ -152,3 +163,28 @@ def test_orm_version_detects_stale_update(engine):
         second.rollback()
         first.delete(region)
         first.commit()
+
+
+
+def test_version_constraint_rejects_direct_sql(graph):
+    session, station, _, _, _ = graph
+    with pytest.raises(IntegrityError), session.begin_nested():
+        session.execute(update(Station).where(Station.id == station.id).values(version=0))
+
+
+def test_frozen_schema_matches_orm():
+    from sqlalchemy.dialects.postgresql import dialect
+    from sqlalchemy.schema import CreateIndex, CreateTable
+
+    from migrations.schema_v1 import Base as FrozenBase
+
+    assert set(FrozenBase.metadata.tables) == set(Base.metadata.tables)
+    pg = dialect()
+    for name, table in Base.metadata.tables.items():
+        frozen = FrozenBase.metadata.tables[name]
+        assert str(CreateTable(table).compile(dialect=pg)) == str(
+            CreateTable(frozen).compile(dialect=pg)
+        )
+        assert {str(CreateIndex(index).compile(dialect=pg)) for index in table.indexes} == {
+            str(CreateIndex(index).compile(dialect=pg)) for index in frozen.indexes
+        }

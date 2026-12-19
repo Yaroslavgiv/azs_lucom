@@ -147,7 +147,10 @@ class UserProfileRepository {
       status: isManager ? AccountStatus.approved : AccountStatus.pending,
       createdAt: DateTime.now().toUtc(),
     );
-    await _users.doc(userId).set(profile.toFirestore()).timeout(firestoreTimeout);
+    await _users
+        .doc(userId)
+        .set(profile.toFirestore())
+        .timeout(firestoreTimeout);
     return profile;
   }
 
@@ -206,7 +209,9 @@ class UserProfileRepository {
         .snapshots()
         .map((snapshot) {
           final items = snapshot.docs
-              .map((doc) => RegistrationRequest.fromFirestore(doc.id, doc.data()))
+              .map(
+                (doc) => RegistrationRequest.fromFirestore(doc.id, doc.data()),
+              )
               .toList();
           items.sort((a, b) {
             final left = a.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
@@ -275,11 +280,14 @@ class UserProfileRepository {
     required AppRole role,
     required String reviewerId,
   }) async {
-    await _users.doc(userId).set({
-      'role': role.id,
-      'status': AccountStatus.approved.id,
-      'reviewedAt': DateTime.now().toUtc().toIso8601String(),
-      'reviewedBy': reviewerId,
-    }, SetOptions(merge: true)).timeout(firestoreTimeout);
+    await _users
+        .doc(userId)
+        .set({
+          'role': role.id,
+          'status': AccountStatus.approved.id,
+          'reviewedAt': DateTime.now().toUtc().toIso8601String(),
+          'reviewedBy': reviewerId,
+        }, SetOptions(merge: true))
+        .timeout(firestoreTimeout);
   }
 }

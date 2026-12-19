@@ -9,7 +9,9 @@ class MapBounds {
   MapBounds({required this.points});
 
   Map<String, dynamic> toMap() => <String, dynamic>{
-        'points': points.map((LatLng e) => <double>[e.longitude, e.latitude]).toList(),
+        'points': points
+            .map((LatLng e) => <double>[e.longitude, e.latitude])
+            .toList(),
       };
 
   Map<String, dynamic> toMapWithCorrectBounds() {

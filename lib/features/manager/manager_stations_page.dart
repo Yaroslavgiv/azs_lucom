@@ -103,7 +103,9 @@ class _ManagerStationsPageState extends ConsumerState<ManagerStationsPage> {
                       DataRow(
                         cells: [
                           DataCell(Text(station.number)),
-                          DataCell(Text(station.name.isEmpty ? '—' : station.name)),
+                          DataCell(
+                            Text(station.name.isEmpty ? '—' : station.name),
+                          ),
                           DataCell(
                             Text(
                               station.region == regionNovgorod

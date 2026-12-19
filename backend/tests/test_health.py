@@ -1,6 +1,6 @@
+import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
-import pytest
 from sqlalchemy import create_engine, text
 
 from azs.application.health import CheckReadiness
@@ -72,12 +72,34 @@ def test_transaction_commit_and_rollback():
         manager = TransactionManager(engine)
         with manager.begin() as session:
             session.execute(text("INSERT INTO sample VALUES (1)"))
-        with pytest.raises(RuntimeError):
-            with manager.begin() as session:
-                session.execute(text("INSERT INTO sample VALUES (2)"))
-                raise RuntimeError("abort")
+        with pytest.raises(RuntimeError), manager.begin() as session:
+            session.execute(text("INSERT INTO sample VALUES (2)"))
+            raise RuntimeError("abort")
         with engine.connect() as conn:
             assert conn.execute(text("SELECT id FROM sample")).scalars().all() == [1]
         assert SqlAlchemyDatabaseProbe(engine).is_available()
     finally:
         engine.dispose()
+
+
+def test_unexpected_error_is_redacted(caplog):
+    class BrokenProbe:
+        def is_available(self) -> bool:
+            raise RuntimeError("sensitive-test-value")
+
+    with TestClient(create_app(settings(), BrokenProbe())) as client:
+        response = client.get("/api/v1/health/ready")
+    assert response.status_code == 500
+    assert response.json() == {
+        "code": "internal_error",
+        "correlation_id": response.headers["X-Correlation-ID"],
+    }
+    assert response.headers["Cache-Control"] == "no-store"
+    assert "sensitive-test-value" not in response.text
+    assert "sensitive-test-value" not in caplog.text
+
+
+def test_invalid_connection_url_is_redacted():
+    with pytest.raises(ValidationError) as error:
+        Settings(database_url="postgresql+psycopg://user:sensitive-test-value@localhost:bad/test")
+    assert "sensitive-test-value" not in str(error.value)

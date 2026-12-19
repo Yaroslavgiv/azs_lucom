@@ -1,7 +1,6 @@
 """Initial PostgreSQL schema, frozen independently of live ORM models."""
 
 from alembic import op
-from sqlalchemy import text
 
 from migrations.schema_v1 import Base, Role
 
@@ -20,12 +19,6 @@ def upgrade() -> None:
         {"code": "manager", "label": "Руководитель"},
         {"code": "admin", "label": "Администратор"},
     ])
-    for table in Base.metadata.tables.values():
-        if "version" in table.c:
-            op.execute(text(
-                f"ALTER TABLE {table.name} ADD CONSTRAINT ck_{table.name}_positive_version "
-                "CHECK (version > 0)"
-            ))
 
 
 def downgrade() -> None:

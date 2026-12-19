@@ -16,5 +16,6 @@ class WebViewAware extends StatelessWidget {
   final bool debug;
 
   @override
-  Widget build(BuildContext context) => PointerInterceptor(key: key, debug: debug, child: child);
+  Widget build(BuildContext context) =>
+      PointerInterceptor(key: key, debug: debug, child: child);
 }

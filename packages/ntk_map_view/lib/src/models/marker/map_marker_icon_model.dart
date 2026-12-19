@@ -1,5 +1,9 @@
 class MapMarkerIconModel {
-  MapMarkerIconModel({required this.iconUrl, required this.width, required this.height});
+  MapMarkerIconModel({
+    required this.iconUrl,
+    required this.width,
+    required this.height,
+  });
 
   final String iconUrl;
   final double width;
