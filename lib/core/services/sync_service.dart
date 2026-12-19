@@ -158,9 +158,10 @@ class SyncService implements SyncChangePublisher {
   Future<bool> seedCloudIfEmpty() async {
     if (!await isOnline()) return false;
     try {
-      return await _cloudSeeder
-          .seedEmptyCollections()
-          .timeout(const Duration(seconds: 8), onTimeout: () => false);
+      return await _cloudSeeder.seedEmptyCollections().timeout(
+        const Duration(seconds: 8),
+        onTimeout: () => false,
+      );
     } catch (_) {
       return false;
     }

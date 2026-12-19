@@ -118,9 +118,11 @@ class _ManagerWebShellState extends ConsumerState<ManagerWebShell> {
                                 scrollDirection: Axis.horizontal,
                                 child: Row(
                                   children: [
-                                    for (var i = 0;
-                                        i < _destinations.length;
-                                        i++) ...[
+                                    for (
+                                      var i = 0;
+                                      i < _destinations.length;
+                                      i++
+                                    ) ...[
                                       ChoiceChip(
                                         label: Text(_destinations[i].$3),
                                         selected: _index == i,

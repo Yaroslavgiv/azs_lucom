@@ -63,8 +63,7 @@ class _AuthenticatedHome extends ConsumerWidget {
             return const MainShell();
           },
           loading: () => const _LoadingScreen(message: 'Загрузка…'),
-          error: (error, _) =>
-              _ErrorScreen(message: 'Ошибка запуска: $error'),
+          error: (error, _) => _ErrorScreen(message: 'Ошибка запуска: $error'),
         );
       },
     );

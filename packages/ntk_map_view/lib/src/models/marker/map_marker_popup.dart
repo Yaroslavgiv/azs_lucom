@@ -1,5 +1,6 @@
 import 'package:ntk_map_view/ntk_map_view.dart' show MapButton;
-import 'package:ntk_map_view/src/models/marker/map_marker_content_model.dart' show MapMarkerContent;
+import 'package:ntk_map_view/src/models/marker/map_marker_content_model.dart'
+    show MapMarkerContent;
 
 class MapMarkerPopup {
   final String? title;
@@ -39,7 +40,14 @@ class MapMarkerConstraints {
   final double? minWidth;
   final double? minHeight;
 
-  MapMarkerConstraints({this.width, this.height, this.maxWidth, this.maxHeight, this.minWidth, this.minHeight});
+  MapMarkerConstraints({
+    this.width,
+    this.height,
+    this.maxWidth,
+    this.maxHeight,
+    this.minWidth,
+    this.minHeight,
+  });
 
   Map<String, dynamic> toMap() => <String, dynamic>{
         'width': width,
