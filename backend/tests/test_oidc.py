@@ -76,3 +76,15 @@ def test_unavailable_idp_fails_closed(signed_token):
     response.side_effect = httpx.ConnectError("unavailable")
     with pytest.raises(AuthenticationFailed):
         verifier.verify(sign())
+
+
+def test_web_client_requires_explicit_enable_and_mfa(signed_token):
+    verifier, sign, status = signed_token
+    with pytest.raises(AuthenticationFailed):
+        verifier.verify(sign(azp="azs-web"))
+    status.assert_not_called()
+    verifier._authorized_parties.add("azs-web")
+    with pytest.raises(AuthenticationFailed):
+        verifier.verify(sign(azp="azs-web", acr="1"))
+    status.assert_not_called()
+    assert verifier.verify(sign(azp="azs-web")) == VerifiedIdentity(ISSUER, "synthetic", "2")

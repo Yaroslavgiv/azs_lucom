@@ -46,6 +46,7 @@ services:
       AZS_OIDC_ISSUER: https://keycloak.azs.test:8443/realms/azs-local
       AZS_OIDC_CLIENT_SECRET: ${AZS_OIDC_CLIENT_SECRET:?Generate local secret}
       AZS_OIDC_CA_FILE: /certs/ca.pem
+      AZS_WEB_ORIGIN: https://web.azs.test:9443
     volumes:
       - ./.local-tls/ca.pem:/certs/ca.pem:ro
       - ./.local-tls/api.pem:/certs/api.pem:ro

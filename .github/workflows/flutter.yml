@@ -21,21 +21,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Set up Java 17 for Gradle
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.47.0
           channel: stable
           cache: true
-
-      - name: Set up Java 17
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Select Java for Flutter Android builds
-        run: flutter config --jdk-dir="$JAVA_HOME"
 
       - name: Verify self-contained dependencies
         run: |
@@ -63,4 +60,9 @@ jobs:
         run: flutter test --coverage
 
       - name: Build Android debug APK
-        run: flutter build apk --debug
+        run: |
+          flutter config --jdk-dir="$JAVA_HOME"
+          flutter build apk --debug
+
+      - name: Build isolated Flutter web client
+        run: sh scripts/build_local_web.sh

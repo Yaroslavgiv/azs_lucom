@@ -7,10 +7,13 @@ import 'package:http/http.dart' as http;
 
 import '../../core/services/backend_api.dart';
 import 'session.dart';
+import 'web_identity_stub.dart'
+    if (dart.library.js_interop) 'web_identity.dart';
 import '../../core/models/backend_organization.dart';
 import 'organization_panel.dart';
 import 'assignment_editor.dart';
 import 'administration_screen.dart';
+import 'web_overview.dart';
 
 final backendSessionProvider = Provider<BackendSession>((ref) {
   const issuer = String.fromEnvironment('AZS_OIDC_ISSUER');
@@ -18,7 +21,7 @@ final backendSessionProvider = Provider<BackendSession>((ref) {
   final client = http.Client();
   ref.onDispose(client.close);
   final session = BackendSession(
-    AppAuthIdentitySession(issuer),
+    kIsWeb ? createWebIdentity(issuer) : AppAuthIdentitySession(issuer),
     BackendApi(baseUri: Uri.parse(apiUrl), client: client),
   );
   ref.onDispose(session.clear);
@@ -41,7 +44,7 @@ class BackendApp extends StatelessWidget {
     }
 
     final supported =
-        !kIsWeb &&
+        kIsWeb ||
         {
           TargetPlatform.android,
           TargetPlatform.iOS,
@@ -82,6 +85,7 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
   int _stationOffset = 0;
   String? _error;
   bool _busy = false;
+  bool _showOverview = true;
   Timer? _timer;
 
   @override
@@ -89,6 +93,11 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _timer = Timer.periodic(const Duration(seconds: 15), (_) => _checkExpiry());
+    if (kIsWeb) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _execute(ref.read(backendSessionProvider).restoreBrowser);
+      });
+    }
   }
 
   @override
@@ -242,7 +251,25 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
                             : 'Справочники',
                       ),
                     ),
-                  if (_stations != null)
+                  if (kIsWeb && _stations != null) ...[
+                    const SizedBox(height: 16),
+                    SegmentedButton<bool>(
+                      segments: const [
+                        ButtonSegment(value: true, label: Text('Обзор')),
+                        ButtonSegment(value: false, label: Text('АЗС')),
+                      ],
+                      selected: {_showOverview},
+                      onSelectionChanged: (value) =>
+                          setState(() => _showOverview = value.first),
+                    ),
+                    if (_showOverview)
+                      WebOverview(
+                        stationCount: _stations!.total,
+                        crewCount: _crews?.total,
+                        onStations: () => setState(() => _showOverview = false),
+                      ),
+                  ],
+                  if (_stations != null && (!kIsWeb || !_showOverview))
                     OrganizationPanel(
                       crews: _crews,
                       stations: _stations!,

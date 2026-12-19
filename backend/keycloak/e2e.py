@@ -23,6 +23,7 @@ BASE = "https://keycloak.azs.test:8443"
 ISSUER = BASE + "/realms/azs-local"
 API = "https://api.azs.test:8000"
 REDIRECT = "com.azs.azsapp:/oauth2redirect"
+WEB_REDIRECT = "https://web.azs.test:9443/"
 PROTOCOL = ISSUER + "/protocol/openid-connect"
 ADMIN = BASE + "/admin/realms/azs-local"
 
@@ -49,9 +50,10 @@ def parse_form(response: httpx.Response) -> LoginForm:
     return form
 
 
-def follow_local(browser: httpx.Client, response: httpx.Response) -> httpx.Response:
+def follow_local(browser: httpx.Client, response: httpx.Response,
+                 redirect: str = REDIRECT) -> httpx.Response:
     for _ in range(10):
-        if response.status_code != 302 or response.headers["Location"].startswith(REDIRECT):
+        if response.status_code != 302 or response.headers["Location"].startswith(redirect):
             return response
         location = response.headers["Location"]
         assert location.startswith(ISSUER + "/")
@@ -70,34 +72,35 @@ def totp(secret: str) -> str:
 
 def authorize(
     tls: ssl.SSLContext, username: str, password: str, acr: str,
+    client_id: str = "azs-mobile", redirect: str = REDIRECT,
 ) -> dict:
     verifier = secrets.token_urlsafe(64)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
     state = secrets.token_urlsafe(24)
     with httpx.Client(verify=tls, trust_env=False, follow_redirects=False, timeout=10) as browser:
         response = browser.get(PROTOCOL + "/auth", params={
-            "client_id": "azs-mobile", "response_type": "code", "scope": "openid",
-            "redirect_uri": REDIRECT, "state": state, "nonce": secrets.token_urlsafe(24),
+            "client_id": client_id, "response_type": "code", "scope": "openid",
+            "redirect_uri": redirect, "state": state, "nonce": secrets.token_urlsafe(24),
             "code_challenge": challenge, "code_challenge_method": "S256", "acr_values": acr,
         })
         form = parse_form(response)
         response = follow_local(browser, browser.post(
             form.action, data={"username": username, "password": password},
-        ))
+        ), redirect)
         if acr == "2":
             form = parse_form(response)
             assert form.secret, "OTP enrollment must precede ACR 2"
             response = follow_local(browser, browser.post(form.action, data={
                 "totpSecret": form.secret, "totp": totp(form.secret), "userLabel": "CI test",
-            }))
+            }), redirect)
         assert response.status_code == 302
         callback = urlsplit(response.headers["Location"])
-        assert callback.scheme == "com.azs.azsapp" and callback.path == "/oauth2redirect"
+        assert callback._replace(query="", fragment="").geturl() == redirect
         params = parse_qs(callback.query)
         assert params["state"] == [state]
         response = browser.post(PROTOCOL + "/token", data={
-            "grant_type": "authorization_code", "client_id": "azs-mobile",
-            "code": params["code"][0], "code_verifier": verifier, "redirect_uri": REDIRECT,
+            "grant_type": "authorization_code", "client_id": client_id,
+            "code": params["code"][0], "code_verifier": verifier, "redirect_uri": redirect,
         })
         assert response.status_code == 200, "PKCE exchange failed"
         return response.json()
@@ -120,6 +123,43 @@ def profile(client: httpx.Client, token: dict) -> httpx.Response:
     return client.get(API + "/api/v1/me", headers={"Authorization": "Bearer " + token["access_token"]})
 
 
+
+def synthetic_user(admin: httpx.Client) -> tuple[str, str, str]:
+    username = "ci-" + secrets.token_hex(8)
+    password = secrets.token_urlsafe(32)
+    response = admin.post(ADMIN + "/users", json={
+        "username": username, "firstName": "Synthetic", "lastName": "Test",
+        "email": username + "@example.invalid", "emailVerified": True, "enabled": True,
+        "credentials": [{"type": "password", "value": password, "temporary": False}],
+    })
+    assert response.status_code == 201
+    subject = response.headers["Location"].rsplit("/", 1)[1]
+    UUID(subject)
+    return username, password, subject
+
+
+def check_web(admin: httpx.Client, tls: ssl.SSLContext) -> None:
+    username, password, subject = synthetic_user(admin)
+    try:
+        with httpx.Client(verify=tls, trust_env=False, timeout=10) as api:
+            token = authorize(tls, username, password, "2", "azs-web", WEB_REDIRECT)
+            app_db(
+                "INSERT INTO users (id, identity_subject, display_name, role_code, status) "
+                "VALUES (gen_random_uuid(), :'subject', 'CI web synthetic', :'role', 'approved');",
+                subject, "manager",
+            )
+            response = api.get(API + "/api/v1/me", headers={
+                "Authorization": "Bearer " + token["access_token"],
+                "Origin": WEB_REDIRECT.rstrip("/"),
+            })
+            assert response.status_code == 200 and response.json()["role"] == "manager"
+            assert response.headers["access-control-allow-origin"] == WEB_REDIRECT.rstrip("/")
+            assert admin.post(ADMIN + f"/users/{subject}/logout").status_code == 204
+            assert profile(api, token).status_code == 401
+    finally:
+        app_db("DELETE FROM users WHERE identity_subject=:'subject';", subject)
+        admin.delete(ADMIN + f"/users/{subject}")
+
 def main() -> None:
     config = dict(line.split("=", 1) for line in Path(".env.local").read_text().splitlines())
     tls = ssl.create_default_context(cafile=".local-tls/ca.pem")
@@ -137,16 +177,7 @@ def main() -> None:
         assert policy["ssoSessionIdleTimeout"] == 1800
         assert policy["ssoSessionMaxLifespan"] == 43200
         assert policy["revokeRefreshToken"] is True
-        username = "ci-" + secrets.token_hex(8)
-        password = secrets.token_urlsafe(32)
-        response = admin.post(ADMIN + "/users", json={
-            "username": username, "firstName": "Synthetic", "lastName": "Test",
-            "email": username + "@example.invalid", "emailVerified": True, "enabled": True,
-            "credentials": [{"type": "password", "value": password, "temporary": False}],
-        })
-        assert response.status_code == 201
-        subject = response.headers["Location"].rsplit("/", 1)[1]
-        UUID(subject)
+        username, password, subject = synthetic_user(admin)
         try:
             with httpx.Client(verify=tls, trust_env=False, timeout=10) as api:
                 first = authorize(tls, username, password, "1")
@@ -176,7 +207,9 @@ def main() -> None:
         finally:
             app_db("DELETE FROM users WHERE identity_subject=:'subject';", subject)
             admin.delete(ADMIN + f"/users/{subject}")
+        check_web(admin, tls)
     print("PKCE, MFA step-up, database roles, account disable and provider logout passed")
+    print("Web client PKCE, MFA, exact CORS and logout passed")
 
 
 if __name__ == "__main__":

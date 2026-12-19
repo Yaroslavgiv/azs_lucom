@@ -11,6 +11,7 @@ class OidcVerifier:
     def __init__(
         self, issuer: str, audience: str, client_id: str, client_secret: str,
         *, authorized_party: str = "azs-mobile", ca_file: str | None = None,
+        web_enabled: bool = False,
     ) -> None:
         parsed = urlsplit(issuer)
         if (
@@ -22,7 +23,9 @@ class OidcVerifier:
         self._audience = audience
         self._client_id = client_id
         self._client_secret = client_secret
-        self._authorized_party = authorized_party
+        self._authorized_parties = {authorized_party}
+        if web_enabled:
+            self._authorized_parties.add("azs-web")
         self._endpoint = self._issuer + "/protocol/openid-connect/token/introspect"
         self._tls = ssl.create_default_context(cafile=ca_file)
         self._keys = jwt.PyJWKClient(
@@ -43,7 +46,8 @@ class OidcVerifier:
             ttl = claims["exp"] - claims["iat"]
             if (
                 claims.get("typ") != "Bearer" or not 0 < ttl <= 300
-                or claims.get("azp") != self._authorized_party
+                or claims.get("azp") not in self._authorized_parties
+                or (claims.get("azp") == "azs-web" and claims["acr"] != "2")
                 or not isinstance(claims["sid"], str) or not claims["sid"]
                 or not isinstance(claims["sub"], str) or not 0 < len(claims["sub"]) <= 255
                 or claims["acr"] not in {"1", "2"}
