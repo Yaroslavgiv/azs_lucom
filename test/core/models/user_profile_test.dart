@@ -1,57 +1,55 @@
-import 'package:azs_app/core/constants.dart';
 import 'package:azs_app/core/models/app_role.dart';
+import 'package:azs_app/core/models/registration_request.dart';
 import 'package:azs_app/core/models/user_profile.dart';
-import 'package:azs_app/core/repositories/user_profile_repository.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('approved manager can manage users', () {
-    const profile = UserProfile(
-      id: '1',
-      email: 'dom-tuap@yandex.ru',
-      displayName: 'Руководитель',
-      role: AppRole.manager,
-      status: AccountStatus.approved,
-    );
-
-    expect(profile.canAccessApp, isTrue);
-    expect(profile.canManageUsers, isTrue);
+  test('only an approved admin can manage users', () {
+    for (final role in AppRole.values) {
+      for (final status in AccountStatus.values) {
+        final profile = UserProfile(
+          id: 'synthetic-user',
+          email: 'user@example.test',
+          displayName: 'Test',
+          role: role,
+          status: status,
+        );
+        expect(profile.canAccessApp, status == AccountStatus.approved);
+        expect(
+          profile.canManageUsers,
+          role == AppRole.admin && status == AccountStatus.approved,
+        );
+      }
+    }
   });
 
-  test('pending specialist cannot access app', () {
-    const profile = UserProfile(
-      id: '2',
-      email: 'spec@example.com',
-      displayName: 'Специалист',
-      role: AppRole.specialist,
-      status: AccountStatus.pending,
-    );
+  test('unknown role and status fail closed', () {
+    final profile = UserProfile.fromFirestore('synthetic-user', {
+      'role': 'unknown',
+      'status': 'unknown',
+    });
 
+    expect(profile.role, AppRole.specialist);
     expect(profile.canAccessApp, isFalse);
     expect(profile.canManageUsers, isFalse);
   });
 
-  test('offline fallback: manager bootstrap is approved', () {
-    final profile = UserProfileRepository.offlineFallbackProfile(
-      userId: 'uid-1',
-      email: managerBootstrapEmail,
+  test('server timestamps and legacy ISO dates remain readable', () {
+    final date = DateTime.utc(2026, 12, 18);
+    final data = {
+      'createdAt': Timestamp.fromDate(date),
+      'reviewedAt': date.toIso8601String(),
+    };
+    final profile = UserProfile.fromFirestore('synthetic-user', data);
+    final registration = RegistrationRequest.fromFirestore(
+      'synthetic-user',
+      data,
     );
 
-    expect(profile.role, AppRole.manager);
-    expect(profile.status, AccountStatus.approved);
-    expect(profile.canAccessApp, isTrue);
-  });
-
-  test('offline fallback: specialist stays pending', () {
-    final profile = UserProfileRepository.offlineFallbackProfile(
-      userId: 'uid-2',
-      email: 'worker@example.com',
-      displayName: 'Иван',
-    );
-
-    expect(profile.role, AppRole.specialist);
-    expect(profile.status, AccountStatus.pending);
-    expect(profile.displayName, 'Иван');
-    expect(profile.canAccessApp, isFalse);
+    expect(profile.createdAt?.toUtc(), date);
+    expect(profile.reviewedAt?.toUtc(), date);
+    expect(registration.createdAt?.toUtc(), date);
+    expect(registration.reviewedAt?.toUtc(), date);
   });
 }

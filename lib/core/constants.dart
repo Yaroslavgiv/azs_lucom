@@ -49,10 +49,3 @@ const double brigadeMapDefaultZoom = 7.2;
 
 String cityForRegion(String region) =>
     region == regionNovgorod ? 'Великий Новгород' : 'Санкт-Петербург';
-
-/// Временный allowlist руководителя (роль назначается по email при входе).
-/// Пароль хранится только в Firebase Authentication, не в исходниках.
-const String managerBootstrapEmail = 'dom-tuap@yandex.ru';
-
-bool isManagerBootstrapEmail(String email) =>
-    email.trim().toLowerCase() == managerBootstrapEmail.toLowerCase();

@@ -18,7 +18,7 @@ enum AppRole {
     );
   }
 
-  bool get canManageUsers => this == AppRole.manager || this == AppRole.admin;
+  bool get canManageUsers => this == AppRole.admin;
 }
 
 enum AccountStatus {

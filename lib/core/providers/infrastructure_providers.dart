@@ -12,7 +12,9 @@ import '../services/geocoder_service.dart';
 import '../services/sync_service.dart';
 
 final databaseProvider = FutureProvider<AppDatabase>((ref) async {
-  return AppDatabase.instance;
+  // The legacy database is shared between identities. Do not reopen it until
+  // account and scope isolation, migration, and outbox recovery are approved.
+  throw StateError('Operational cache is disabled until scope isolation');
 });
 
 final syncServiceProvider = FutureProvider<SyncService>((ref) async {

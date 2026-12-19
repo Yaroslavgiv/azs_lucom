@@ -38,10 +38,6 @@ final appInitProvider = FutureProvider<void>((ref) async {
 Future<void> _runBackgroundSync(Ref ref, SyncService sync) async {
   ref.read(syncStatusProvider.notifier).state = SyncStatus.syncing;
   try {
-    await sync.seedCloudIfEmpty().timeout(
-      const Duration(seconds: 8),
-      onTimeout: () => false,
-    );
     final status = await sync.pullAll();
     ref.read(syncStatusProvider.notifier).state = status;
   } catch (_) {
@@ -117,7 +113,6 @@ Future<SyncStatus> runManualSync(WidgetRef ref) async {
   ref.read(syncStatusProvider.notifier).state = SyncStatus.syncing;
   final sync = await ref.read(syncServiceProvider.future);
   try {
-    await sync.seedCloudIfEmpty();
     final status = await sync.pullAll();
     ref.read(syncStatusProvider.notifier).state = status;
     return status;

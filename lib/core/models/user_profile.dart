@@ -1,3 +1,5 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 import 'app_role.dart';
 
 class UserProfile {
@@ -71,6 +73,7 @@ class UserProfile {
   }
 
   static DateTime? _parseDate(Object? value) {
+    if (value is Timestamp) return value.toDate();
     if (value is String && value.isNotEmpty) {
       return DateTime.tryParse(value);
     }

@@ -48,9 +48,9 @@ class PendingApprovalPage extends ConsumerWidget {
                       const SizedBox(height: 10),
                       Text(
                         isRejected
-                            ? 'Руководитель отклонил регистрацию для '
-                                  '${profile.email}. Обратитесь к руководителю.'
-                            : 'Аккаунт ${profile.email} создан. Руководитель '
+                            ? 'Администратор отклонил регистрацию для '
+                                  '${profile.email}. Обратитесь к администратору.'
+                            : 'Аккаунт ${profile.email} создан. Администратор '
                                   'должен одобрить заявку в панели управления.',
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                           color: AppColors.textSecondary,
