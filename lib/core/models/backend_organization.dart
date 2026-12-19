@@ -1,17 +1,34 @@
 class StationSummary {
-  const StationSummary(this.id, this.number, this.name, this.address);
+  const StationSummary(
+    this.id,
+    this.number,
+    this.name,
+    this.address, {
+    this.regionId,
+    this.regionName,
+    this.latitude,
+    this.longitude,
+  });
 
   factory StationSummary.fromJson(Map<String, dynamic> json) => StationSummary(
     json['id'] as String,
     json['number'] as String,
     json['name'] as String,
     json['address'] as String?,
+    regionId: json['region_id'] as String?,
+    regionName: json['region_name'] as String?,
+    latitude: (json['latitude'] as num?)?.toDouble(),
+    longitude: (json['longitude'] as num?)?.toDouble(),
   );
 
   final String id;
   final String number;
   final String name;
   final String? address;
+  final String? regionId;
+  final String? regionName;
+  final double? latitude;
+  final double? longitude;
 }
 
 class CrewSummary {

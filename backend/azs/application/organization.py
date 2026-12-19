@@ -10,6 +10,7 @@ class ScopeFilter:
     management_id: UUID | None = None
     department_id: UUID | None = None
     crew_id: UUID | None = None
+    region_id: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -21,6 +22,10 @@ class StationSummary:
     management_id: UUID
     department_id: UUID
     crew_id: UUID
+    region_id: UUID
+    region_name: str
+    latitude: float | None
+    longitude: float | None
 
 
 @dataclass(frozen=True)

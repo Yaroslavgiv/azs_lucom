@@ -142,6 +142,8 @@ class BackendSession {
     String? crewId,
     String? managementId,
     String? departmentId,
+    String? regionId,
+    int limit = 50,
     int offset = 0,
   }) => _authorized(
     (token) => _api.fetchStations(
@@ -149,6 +151,8 @@ class BackendSession {
       crewId: crewId,
       managementId: managementId,
       departmentId: departmentId,
+      regionId: regionId,
+      limit: limit,
       offset: offset,
     ),
   );

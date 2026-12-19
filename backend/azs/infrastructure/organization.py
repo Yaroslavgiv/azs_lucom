@@ -61,7 +61,8 @@ def station_query(principal: Principal, filters: ScopeFilter):
         select(
             Station.id, Station.number, Station.name, Station.address,
             Management.id.label("management_id"), Department.id.label("department_id"),
-            Crew.id.label("crew_id"),
+            Crew.id.label("crew_id"), Station.region_id, Region.name.label("region_name"),
+            Station.latitude, Station.longitude,
         )
         .join(StationAssignment, StationAssignment.station_id == Station.id)
         .join(Crew, Crew.id == StationAssignment.crew_id)
@@ -72,6 +73,7 @@ def station_query(principal: Principal, filters: ScopeFilter):
             active_assignment(), Station.active.is_(True), Region.active.is_(True),
             Crew.active.is_(True), Department.active.is_(True), Management.active.is_(True),
             station_scope(principal), scope_filters(filters),
+            Station.region_id == filters.region_id if filters.region_id else true(),
         )
     )
 

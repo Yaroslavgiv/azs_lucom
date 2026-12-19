@@ -22,9 +22,9 @@ class CrewPage(BaseModel):
 
 def filter_query(
     management_id: UUID | None = None, department_id: UUID | None = None,
-    crew_id: UUID | None = None,
+    crew_id: UUID | None = None, region_id: UUID | None = None,
 ) -> ScopeFilter:
-    return ScopeFilter(management_id, department_id, crew_id)
+    return ScopeFilter(management_id, department_id, crew_id, region_id)
 
 
 def organization_router(read: ReadOrganization, current_principal: Callable) -> APIRouter:

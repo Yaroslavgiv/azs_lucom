@@ -13,7 +13,7 @@ trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/lib/core/models" "$stage/lib/core/services" "$stage/lib/features"
 cp lib/backend_main.dart "$stage/lib/"
 cp lib/core/models/backend_*.dart "$stage/lib/core/models/"
-cp lib/core/services/backend_api.dart "$stage/lib/core/services/"
+cp lib/core/services/backend_*.dart "$stage/lib/core/services/"
 cp -R lib/features/backend_auth "$stage/lib/features/"
 cp -R web "$stage/web"
 cp .metadata pubspec.lock "$stage/"
@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 src = Path("pubspec.yaml").read_text()
-deps = ["flutter_riverpod", "http", "flutter_appauth"]
+deps = ["flutter_riverpod", "http", "flutter_appauth", "url_launcher"]
 lines = [re.search(rf"^  {dep}: (.+)$", src, re.M).group(0) for dep in deps]
 Path(sys.argv[1]).write_text(
     "name: azs_app\npublish_to: 'none'\nenvironment:\n  sdk: ^3.11.1\n"

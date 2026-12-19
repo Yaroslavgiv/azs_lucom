@@ -58,15 +58,18 @@ class BackendApi {
     String? crewId,
     String? managementId,
     String? departmentId,
+    String? regionId,
+    int limit = 50,
     int offset = 0,
   }) async => ResultPage.fromJson(
     await _get(
       '/api/v1/stations',
       token,
       query: {
-        'limit': '50',
+        'limit': '$limit',
         'offset': '$offset',
         'crew_id': ?crewId,
+        'region_id': ?regionId,
         'management_id': ?managementId,
         'department_id': ?departmentId,
       },
