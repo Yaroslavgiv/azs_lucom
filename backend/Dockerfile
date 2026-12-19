@@ -4,6 +4,8 @@ WORKDIR /app
 RUN groupadd --system azs && useradd --system --gid azs azs
 COPY pyproject.toml ./
 COPY azs ./azs
+COPY alembic.ini ./
+COPY migrations ./migrations
 RUN pip install --no-cache-dir .
 USER azs
 EXPOSE 8000
