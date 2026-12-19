@@ -5,6 +5,7 @@ import '../../core/models/backend_organization.dart';
 import '../../core/models/backend_assignment.dart';
 import '../../core/models/backend_administration.dart';
 import '../../core/models/backend_station.dart';
+import '../../core/models/backend_request.dart';
 
 abstract interface class IdentitySession {
   Future<TokenResponse> signIn({required bool mfa});
@@ -235,6 +236,39 @@ class BackendSession {
 
   Future<void> archiveStation(StationCardData card) =>
       _authorized((token) => _api.archiveStation(token, card));
+
+  Future<ResultPage<RequestData>> fetchRequests(String stationId, int offset) =>
+      _authorized((token) => _api.fetchRequests(token, stationId, offset));
+
+  Future<RequestDetailData> fetchRequest(String id) =>
+      _authorized((token) => _api.fetchRequest(token, id));
+
+  Future<ResultPage<ReferenceEntry>> fetchRequestCategories(int offset) =>
+      _authorized((token) => _api.fetchRequestCategories(token, offset));
+
+  Future<RequestData> createRequest(
+    String stationId,
+    String commandId,
+    String categoryId,
+    String description,
+  ) => _authorized(
+    (token) => _api.createRequest(
+      token,
+      stationId,
+      commandId,
+      categoryId,
+      description,
+    ),
+  );
+
+  Future<RequestData> actOnRequest(
+    RequestData row,
+    String commandId,
+    String action,
+    String? text,
+  ) => _authorized(
+    (token) => _api.actOnRequest(token, row, commandId, action, text),
+  );
 
   Future<T> _authorized<T>(Future<T> Function(String) request) async {
     final tokens = _tokens;

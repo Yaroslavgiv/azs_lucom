@@ -42,7 +42,7 @@ class Request(Tracked, Base):
         assignment_fk(),
         UniqueConstraint("id", "station_id"),
         CheckConstraint(
-            "status IN ('new','in_progress','review','returned','closed','cancelled')",
+            "status IN ('new','in_progress','review','returned','closed','cancelled','assignment_exception')",
             name="status",
         ),
         CheckConstraint(
@@ -69,11 +69,22 @@ class RequestStatusHistory(Identity, Base):
     )
     __table_args__ = (
         CheckConstraint(
-            "new_status IN ('new','in_progress','review','returned','closed','cancelled') "
+            "new_status IN ('new','in_progress','review','returned','closed','cancelled','assignment_exception') "
             "AND (previous_status IS NULL OR previous_status IN "
-            "('new','in_progress','review','returned','closed','cancelled'))", name="status"
+            "('new','in_progress','review','returned','closed','cancelled','assignment_exception'))", name="status"
         ),
         Index("ix_request_history_time", "request_id", "occurred_at"),
+    )
+
+
+class RequestCommand(Base):
+    __tablename__ = "request_commands"
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    actor_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    request_id: Mapped[UUID] = mapped_column(ForeignKey("requests.id"), index=True)
+    payload_hash: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
     )
 
 

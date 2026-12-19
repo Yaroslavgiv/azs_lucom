@@ -205,6 +205,7 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
         builder: (_) => StationEditor(
           session: session,
           station: station,
+          profile: profile,
           canManage: profile.permissions.contains('station.manage'),
           canAssign: profile.permissions.contains('assignment.manage'),
         ),
