@@ -3,6 +3,7 @@ import 'package:flutter_appauth/flutter_appauth.dart';
 import '../../core/services/backend_api.dart';
 import '../../core/models/backend_organization.dart';
 import '../../core/models/backend_assignment.dart';
+import '../../core/models/backend_administration.dart';
 
 abstract interface class IdentitySession {
   Future<TokenResponse> signIn({required bool mfa});
@@ -170,6 +171,27 @@ class BackendSession {
       specialistId,
     ),
   );
+
+  Future<ResultPage<AdminUser>> fetchUsers({int offset = 0}) =>
+      _authorized((token) => _api.fetchUsers(token, offset: offset));
+
+  Future<AdminUser> updateUser(AdminUser user, String role, String status) =>
+      _authorized((token) => _api.updateUser(token, user, role, status));
+
+  Future<ResultPage<ReferenceEntry>> fetchReferences({int offset = 0}) =>
+      _authorized((token) => _api.fetchReferences(token, offset: offset));
+
+  Future<ReferenceEntry> createReference(
+    String kind,
+    String code,
+    String name,
+  ) => _authorized((token) => _api.createReference(token, kind, code, name));
+
+  Future<ReferenceEntry> reviseReference(ReferenceEntry entry, String name) =>
+      _authorized((token) => _api.reviseReference(token, entry, name));
+
+  Future<ReferenceEntry> archiveReference(ReferenceEntry entry) =>
+      _authorized((token) => _api.archiveReference(token, entry));
 
   Future<T> _authorized<T>(Future<T> Function(String) request) async {
     final tokens = _tokens;

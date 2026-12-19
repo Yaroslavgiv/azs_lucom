@@ -63,7 +63,7 @@ def test_schema_and_roles(engine):
     with Session(engine) as session:
         assert set(session.scalars(select(Role.code))) == {"specialist", "manager", "admin"}
         assert session.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-            "0004_assignment_permissions"
+            "0005_administration_permissions"
         )
 
 
@@ -212,7 +212,7 @@ def test_database_role_scope_and_revocation(engine):
         assert repository.find(VerifiedIdentity("wrong", subject)) is None
         principal = repository.find(VerifiedIdentity(issuer, subject))
         assert principal.role == "manager"
-        assert principal.permissions == frozenset({"profile.read", "organization.read", "station.read", "assignment.manage"})
+        assert principal.permissions == frozenset({"profile.read", "organization.read", "station.read", "assignment.manage", "reference.read"})
         assert principal.management_ids == frozenset({management_id})
         with Session(engine) as session:
             user = session.get(User, user_id)
@@ -445,3 +445,78 @@ def test_assignment_transfer_atomic_history_and_policy(engine):
         assert event.actor_id == manager_id and event.action == "assignment.transfer"
         assert event.old_values["assignment_id"] == str(previous_id)
         assert event.new_values["assignment_id"] == new_id
+
+
+def test_administration_permissions_and_reference_versions(engine):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from azs.application.access import Authenticate, VerifiedIdentity
+    from azs.application.administration import Administration
+    from azs.infrastructure.access import SqlAlchemyPrincipalRepository
+    from azs.infrastructure.administration import SqlAlchemyAdministrationRepository
+    from azs.infrastructure.models import AuditEvent
+    from azs.presentation.access import principal_dependency
+    from azs.presentation.administration import administration_router
+
+    tag = uuid4().hex
+    issuer = "https://local.test/realms/test"
+
+    class Verifier:
+        def verify(self, token: str):
+            return VerifiedIdentity(issuer, f"{tag}-{token}", "2")
+
+    with Session(engine) as session:
+        admin = User(identity_subject=f"{tag}-admin", display_name="Test admin",
+                     role_code="admin", status="approved")
+        specialist = User(identity_subject=f"{tag}-specialist", display_name="Test specialist",
+                          role_code="specialist", status="approved")
+        session.add_all([admin, specialist])
+        session.flush()
+        user_id, admin_id = specialist.id, admin.id
+        version = specialist.version
+        session.commit()
+
+    app = FastAPI()
+    auth = Authenticate(Verifier(), SqlAlchemyPrincipalRepository(engine, issuer))
+    app.include_router(administration_router(
+        Administration(SqlAlchemyAdministrationRepository(engine)), principal_dependency(auth)
+    ))
+    admin_headers = {"Authorization": "Bearer admin"}
+    specialist_headers = {"Authorization": "Bearer specialist"}
+    with TestClient(app) as client:
+        assert client.get("/api/v1/admin/users", headers=specialist_headers).status_code == 403
+        assert client.get("/api/v1/admin/users", headers=admin_headers).status_code == 200
+        command = {"role": "specialist", "status": "disabled", "expected_version": version}
+        assert client.patch(f"/api/v1/admin/users/{admin_id}", headers=admin_headers,
+                            json=command).status_code == 409
+        response = client.patch(f"/api/v1/admin/users/{user_id}", headers=admin_headers, json=command)
+        assert response.status_code == 200 and response.json()["status"] == "disabled"
+        assert client.get("/api/v1/references", headers=specialist_headers).status_code == 401
+        assert client.patch(f"/api/v1/admin/users/{user_id}", headers=admin_headers,
+                            json=command).status_code == 409
+        new = client.post("/api/v1/admin/references", headers=admin_headers,
+                          json={"kind": "test", "code": tag, "name": "First"})
+        assert new.status_code == 200
+        old_id = new.json()["id"]
+        assert client.post("/api/v1/admin/references", headers=admin_headers,
+                           json={"kind": "test", "code": tag, "name": "Duplicate"}).status_code == 409
+        revised = client.post(f"/api/v1/admin/references/{old_id}/revision", headers=admin_headers,
+                              json={"name": "Second", "expected_version": new.json()["version"]})
+        assert revised.status_code == 200 and revised.json()["revision"] == 2
+        new_id = revised.json()["id"]
+        assert old_id != new_id
+        result = client.get("/api/v1/references?kind=test", headers=admin_headers).json()
+        assert any(x["id"] == new_id for x in result["items"])
+        assert all(x["id"] != old_id for x in result["items"])
+        assert client.post(f"/api/v1/admin/references/{new_id}/archive", headers=admin_headers,
+                           json={"expected_version": revised.json()["version"]}).status_code == 200
+    with Session(engine) as session:
+        rows = list(session.scalars(select(ReferenceValue).where(ReferenceValue.code == tag)))
+        assert sorted((row.revision, row.name, row.active) for row in rows) == [
+            (1, "First", False), (2, "Second", False)
+        ]
+        audit = list(session.scalars(select(AuditEvent).where(AuditEvent.actor_id == admin_id)))
+        assert {event.action for event in audit} == {
+            "user.update_access", "reference.create", "reference.revise", "reference.archive"
+        }

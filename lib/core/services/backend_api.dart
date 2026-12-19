@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 
 import '../models/backend_organization.dart';
 import '../models/backend_assignment.dart';
+import '../models/backend_administration.dart';
 
 class BackendApiException implements Exception {
   const BackendApiException(this.statusCode, {this.mfaRequired = false});
@@ -144,6 +145,91 @@ class BackendApi {
             'crew_id': crewId,
             'specialist_id': specialistId,
           },
+        )
+        as Map<String, dynamic>,
+  );
+
+  Future<ResultPage<AdminUser>> fetchUsers(
+    String token, {
+    int offset = 0,
+  }) async => ResultPage.fromJson(
+    await _get(
+      '/api/v1/admin/users',
+      token,
+      query: {'limit': '50', 'offset': '$offset'},
+    ),
+    AdminUser.fromJson,
+  );
+
+  Future<AdminUser> updateUser(
+    String token,
+    AdminUser user,
+    String role,
+    String status,
+  ) async => AdminUser.fromJson(
+    await _request(
+          'PATCH',
+          '/api/v1/admin/users/${Uri.encodeComponent(user.id)}',
+          token,
+          body: {
+            'role': role,
+            'status': status,
+            'expected_version': user.version,
+          },
+        )
+        as Map<String, dynamic>,
+  );
+
+  Future<ResultPage<ReferenceEntry>> fetchReferences(
+    String token, {
+    int offset = 0,
+  }) async => ResultPage.fromJson(
+    await _get(
+      '/api/v1/references',
+      token,
+      query: {'limit': '50', 'offset': '$offset'},
+    ),
+    ReferenceEntry.fromJson,
+  );
+
+  Future<ReferenceEntry> createReference(
+    String token,
+    String kind,
+    String code,
+    String name,
+  ) async => ReferenceEntry.fromJson(
+    await _request(
+          'POST',
+          '/api/v1/admin/references',
+          token,
+          body: {'kind': kind, 'code': code, 'name': name},
+        )
+        as Map<String, dynamic>,
+  );
+
+  Future<ReferenceEntry> reviseReference(
+    String token,
+    ReferenceEntry entry,
+    String name,
+  ) async => ReferenceEntry.fromJson(
+    await _request(
+          'POST',
+          '/api/v1/admin/references/${Uri.encodeComponent(entry.id)}/revision',
+          token,
+          body: {'name': name, 'expected_version': entry.version},
+        )
+        as Map<String, dynamic>,
+  );
+
+  Future<ReferenceEntry> archiveReference(
+    String token,
+    ReferenceEntry entry,
+  ) async => ReferenceEntry.fromJson(
+    await _request(
+          'POST',
+          '/api/v1/admin/references/${Uri.encodeComponent(entry.id)}/archive',
+          token,
+          body: {'expected_version': entry.version},
         )
         as Map<String, dynamic>,
   );
