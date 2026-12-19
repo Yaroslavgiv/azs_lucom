@@ -96,6 +96,29 @@ void main() {
     expect(identity.refreshes, 1);
   });
 
+  test(
+    'Browser callback is checked by API; logout clears both copies',
+    () async {
+      final identity = FakeBrowserIdentity(DateTime.now);
+      final client = MockClient((request) async {
+        expect(request.headers['Authorization'], 'Bearer browser');
+        return http.Response(
+          '{"id":"test","role":"manager","permissions":["profile.read"]}',
+          200,
+        );
+      });
+      final session = BackendSession(
+        identity,
+        BackendApi(baseUri: Uri.parse('https://api.test'), client: client),
+      );
+      expect((await session.restoreBrowser())?.role, 'manager');
+      await session.signOut();
+      expect(identity.signedOut, true);
+      expect(identity.cleared, true);
+      expect(session.expired, true);
+    },
+  );
+
   test('API refuses plaintext and failed authentication', () async {
     final client = MockClient((_) async => http.Response('', 401));
     expect(
@@ -109,4 +132,22 @@ void main() {
     await expectLater(session.signIn(), throwsA(isA<BackendApiException>()));
     expect(session.expired, true);
   });
+}
+
+class FakeBrowserIdentity extends FakeIdentity
+    implements BrowserIdentitySession {
+  FakeBrowserIdentity(super.clock);
+  bool cleared = false;
+
+  @override
+  Future<TokenResponse?> resume() async => token('browser');
+
+  @override
+  void clearLocal() => cleared = true;
+
+  @override
+  Future<void> signOut(String idToken) async {
+    expect(cleared, false);
+    await super.signOut(idToken);
+  }
 }

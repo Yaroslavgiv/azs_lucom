@@ -103,3 +103,31 @@ def test_invalid_connection_url_is_redacted():
     with pytest.raises(ValidationError) as error:
         Settings(database_url="postgresql+psycopg://user:sensitive-test-value@localhost:bad/test")
     assert "sensitive-test-value" not in str(error.value)
+
+
+def test_cors_is_exact_and_opt_in():
+    origin = "https://web.azs.test:9443"
+    config = settings(web_origin=origin, oidc_issuer="https://keycloak.azs.test:8443/realms/local",
+                      oidc_client_secret="test-only")
+    with TestClient(create_app(config, FakeProbe(True))) as client:
+        for sender, expected in [(origin, 200), ("https://attacker.test", 400)]:
+            response = client.options("/api/v1/profile", headers={
+                "Origin": sender, "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "authorization",
+            })
+            assert response.status_code == expected
+            assert response.headers.get("access-control-allow-origin") == (
+                origin if expected == 200 else None
+            )
+            assert "access-control-allow-credentials" not in response.headers
+    with TestClient(create_app(settings(), FakeProbe(True))) as client:
+        assert client.get("/api/v1/health/live", headers={
+            "Origin": origin,
+        }).headers.get("access-control-allow-origin") is None
+
+
+@pytest.mark.parametrize("origin", ["*", "http://web.azs.test", "https://web.azs.test/",
+                                    "https://web.azs.test/path", "https://*.test"])
+def test_wildcard_or_inexact_web_origin_rejected(origin):
+    with pytest.raises(ValidationError):
+        settings(web_origin=origin, oidc_issuer="https://keycloak.azs.test", oidc_client_secret="test")

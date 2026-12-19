@@ -12,7 +12,7 @@ trap 'rm -rf .local-tls; rm -f .env.local' EXIT
 openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 30 \
   -keyout .local-tls/ca-key.pem -out .local-tls/ca.pem -subj '/CN=AZS LOCAL TEST CA' \
   -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign'
-for service in keycloak api; do
+for service in keycloak api web; do
   openssl req -new -newkey rsa:2048 -nodes -keyout ".local-tls/$service-key.pem" \
     -out ".local-tls/$service.csr" -subj "/CN=$service.azs.test"
   printf 'subjectAltName=DNS:%s.azs.test\nextendedKeyUsage=serverAuth\nkeyUsage=digitalSignature,keyEncipherment\nbasicConstraints=CA:FALSE\n' "$service" > ".local-tls/$service.ext"

@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from starlette.middleware.cors import CORSMiddleware
 
 from azs.application.access import Authenticate
 from azs.application.administration import Administration
@@ -81,6 +82,15 @@ def create_app(settings: Settings | None = None, probe: DatabaseProbe | None = N
         response.headers["Cache-Control"] = "no-store"
         return response
 
+    if config.web_origin:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=[config.web_origin],
+            allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+            allow_headers=["Authorization", "Content-Type"],
+            allow_credentials=False,
+        )
+
     app.include_router(health_router(CheckReadiness(probe)))
     authenticate = None
     if config.oidc_issuer and config.oidc_client_secret and engine is not None:
@@ -90,6 +100,7 @@ def create_app(settings: Settings | None = None, probe: DatabaseProbe | None = N
                 issuer, config.oidc_audience, config.oidc_client_id,
                 config.oidc_client_secret.get_secret_value(),
                 authorized_party=config.oidc_authorized_party, ca_file=config.oidc_ca_file,
+                web_enabled=bool(config.web_origin),
             ),
             SqlAlchemyPrincipalRepository(engine, issuer),
         )

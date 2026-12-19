@@ -11,6 +11,11 @@ abstract interface class IdentitySession {
   Future<void> signOut(String idToken);
 }
 
+abstract interface class BrowserIdentitySession implements IdentitySession {
+  Future<TokenResponse?> resume();
+  void clearLocal();
+}
+
 class AppAuthIdentitySession implements IdentitySession {
   AppAuthIdentitySession(this.issuer) {
     final uri = Uri.parse(issuer);
@@ -82,6 +87,18 @@ class BackendSession {
         now.isBefore(lastActivity) ||
         now.difference(startedAt) >= const Duration(hours: 12) ||
         now.difference(lastActivity) >= const Duration(minutes: 30);
+  }
+
+  Future<BackendProfile?> restoreBrowser() async {
+    final identity = _identity;
+    if (identity is! BrowserIdentitySession) return null;
+    try {
+      final tokens = await identity.resume();
+      return tokens == null ? null : await _accept(tokens);
+    } catch (_) {
+      clear();
+      rethrow;
+    }
   }
 
   Future<BackendProfile> signIn() async {
@@ -223,11 +240,21 @@ class BackendSession {
 
   Future<void> signOut() async {
     final idToken = _tokens?.idToken;
-    clear();
-    if (idToken != null) await _identity.signOut(idToken);
+    _clearSession();
+    try {
+      if (idToken != null) await _identity.signOut(idToken);
+    } finally {
+      clear();
+    }
   }
 
   void clear() {
+    _clearSession();
+    final identity = _identity;
+    if (identity is BrowserIdentitySession) identity.clearLocal();
+  }
+
+  void _clearSession() {
     _tokens = null;
     _startedAt = null;
     _lastActivity = null;
