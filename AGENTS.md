@@ -1,4 +1,10 @@
-# AGENTS.md — azs_app (mobile)
+# AGENTS.md — AZS Lucom
+
+## Целевая архитектура ТЗ 1.5
+
+FastAPI, PostgreSQL, SQLAlchemy, Alembic и Keycloak в контуре заказчика. OIDC Authorization Code + PKCE S256; access token 5 минут, idle 30 минут, max session 12 часов. MFA обязательна для руководителей и администраторов; восстановление через уполномоченного администратора. Серверный RBAC и проверка области доступа на каждом прикладном endpoint, default deny. Роли и области не принимаются от клиента. Не открывать бизнес-API до реализации соответствующих проверок. Domain/application не зависят от FastAPI и SQLAlchemy. Миграции только через Alembic. Проверки Ruff, pytest, PostgreSQL, Docker и Flutter CI обязательны. Issue закрывать только после подтверждения критериев ТЗ.
+
+Ниже описан существующий legacy-клиент, а не целевая архитектура. Firebase, seed и общий SQLite не являются допустимым механизмом авторизации новой системы. Не развёртывать изменения в production и не переносить реальные данные без отдельного согласования. PR #40 остаётся отдельной переходной мерой.
 
 Flutter-приложение учёта заявок и ТО по АЗС (СПб + Новгород) с offline-first кешем и синхронизацией через Firebase.
 
@@ -80,3 +86,17 @@ JSON assets + bump версий в seed-сервисах при изменени
 - Не печатать секреты в чат и логи
 - Не предлагать коммитить keystore / `local.properties` с паролями
 - `google-services.json` / `firebase_options.dart` — клиентский конфиг Firebase (не класть service account JSON в репозиторий)
+
+
+## Новый режим приложения (Issue #13)
+
+- `AZS_BACKEND_MODE=true` — отдельный Flutter/Riverpod shell, не инициализирующий
+  Firebase, общую локальную БД или seed. Не добавлять fallback на legacy.
+- Использовать `principal_dependency` и `require_permission`; SQL-запросы
+  к бизнес-объектам дополнительно фильтровать по серверной области доступа.
+- Не выдавать неподтверждённые права; манипуляция клиентской ролью не влияет
+  на доступ. Не использовать self-registration или привязку по email.
+- Матрица `REQUIREMENTS_TRACEABILITY.md` — обязательный реестр; тест/CI не
+  заменяет подтверждение приёмки. Не закрывать Issue автоматически через PR.
+- Локальный Keycloak: `backend/docs/authentication.md`; только искусственные
+  данные, отдельные БД, секреты и CA. Не коммитить .env.local или .local-tls.

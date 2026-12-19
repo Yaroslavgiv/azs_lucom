@@ -46,3 +46,34 @@ jobs:
       - run: ruff check .
       - run: pytest
       - run: docker build -t azs-backend:ci .
+
+  local-oidc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install '.[test]'
+      - name: Generate isolated test environment
+        run: |
+          sh keycloak/init-local.sh
+          echo '127.0.0.1 keycloak.azs.test api.azs.test' | sudo tee -a /etc/hosts
+      - name: Start local TLS stack
+        run: docker compose --env-file .env.local -p azs-ci-auth -f compose.yaml -f compose.keycloak.yaml up -d --build
+      - name: Check real realm and protected API
+        run: python keycloak/smoke.py
+      - name: Verify PKCE, MFA, application RBAC and revocation
+        run: python keycloak/e2e.py
+      - name: Diagnose isolated stack on failure
+        if: failure()
+        run: |
+          docker compose --env-file .env.local -p azs-ci-auth -f compose.yaml -f compose.keycloak.yaml ps -a
+          docker compose --env-file .env.local -p azs-ci-auth -f compose.yaml -f compose.keycloak.yaml logs --no-color --tail=100 api keycloak | python keycloak/redact_logs.py
+      - name: Remove isolated test stack
+        if: always()
+        run: docker compose --env-file .env.local -p azs-ci-auth -f compose.yaml -f compose.keycloak.yaml down -v

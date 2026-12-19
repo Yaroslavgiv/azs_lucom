@@ -1,4 +1,4 @@
-from pydantic import SecretStr, field_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
@@ -10,6 +10,18 @@ class Settings(BaseSettings):
     database_url: SecretStr
     environment: str = "development"
     docs_enabled: bool = False
+    oidc_issuer: str | None = None
+    oidc_audience: str = "azs-api"
+    oidc_client_id: str = "azs-api"
+    oidc_client_secret: SecretStr | None = None
+    oidc_authorized_party: str = "azs-mobile"
+    oidc_ca_file: str | None = None
+
+    @model_validator(mode="after")
+    def validate_oidc(self):
+        if bool(self.oidc_issuer) != bool(self.oidc_client_secret):
+            raise ValueError("OIDC issuer and introspection secret must be configured together")
+        return self
 
     @field_validator("database_url")
     @classmethod
@@ -29,3 +41,4 @@ class Settings(BaseSettings):
         if value not in {"development", "test", "staging", "production"}:
             raise ValueError("Unsupported environment")
         return value
+

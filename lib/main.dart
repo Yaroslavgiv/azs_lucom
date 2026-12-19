@@ -6,9 +6,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'app.dart';
 import 'core/bootstrap.dart';
 import 'firebase_options.dart';
+import 'features/backend_auth/backend_app.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (const bool.fromEnvironment('AZS_BACKEND_MODE')) {
+    runApp(const ProviderScope(child: BackendApp()));
+    return;
+  }
   await dotenv.load(fileName: '.env', isOptional: true);
   await configureLocalDatabase();
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);

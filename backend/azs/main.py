@@ -6,9 +6,13 @@ from uuid import uuid4
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from azs.application.access import Authenticate
 from azs.application.health import CheckReadiness, DatabaseProbe
+from azs.infrastructure.access import SqlAlchemyPrincipalRepository
 from azs.infrastructure.config import Settings
 from azs.infrastructure.database import SqlAlchemyDatabaseProbe, build_engine
+from azs.infrastructure.oidc import OidcVerifier
+from azs.presentation.access import access_router, principal_dependency
 from azs.presentation.api import health_router, install_error_handlers
 
 logger = logging.getLogger(__name__)
@@ -69,4 +73,17 @@ def create_app(settings: Settings | None = None, probe: DatabaseProbe | None = N
         return response
 
     app.include_router(health_router(CheckReadiness(probe)))
+    authenticate = None
+    if config.oidc_issuer and config.oidc_client_secret and engine is not None:
+        issuer = config.oidc_issuer.rstrip("/")
+        authenticate = Authenticate(
+            OidcVerifier(
+                issuer, config.oidc_audience, config.oidc_client_id,
+                config.oidc_client_secret.get_secret_value(),
+                authorized_party=config.oidc_authorized_party, ca_file=config.oidc_ca_file,
+            ),
+            SqlAlchemyPrincipalRepository(engine, issuer),
+        )
+    app.include_router(access_router(principal_dependency(authenticate)))
     return app
+
