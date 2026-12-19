@@ -3,8 +3,10 @@ import 'package:latlong2/latlong.dart';
 
 import '../models/map_camera_state.dart';
 import '../modules/create_unique_uid.dart';
-import '../web/ntk_map_controller_web.dart' if (dart.library.io) '../mobile/ntk_map_controller_mobile.dart' as ctl;
-import '../web/ntk_map_view_state_web.dart' if (dart.library.io) '../mobile/ntk_map_view_state_mobile.dart' as state;
+import '../web/ntk_map_controller_web.dart'
+    if (dart.library.io) '../mobile/ntk_map_controller_mobile.dart' as ctl;
+import '../web/ntk_map_view_state_web.dart'
+    if (dart.library.io) '../mobile/ntk_map_view_state_mobile.dart' as state;
 import 'ntk_map_controller_interface.dart';
 
 export 'package:latlong2/latlong.dart';
@@ -27,7 +29,8 @@ class NtkMapView extends StatefulWidget {
     this.styleUrl = 'https://tiles.openfreemap.org/styles/bright',
     this.mapPath = 'packages/ntk_map_view/lib/assets/map.html',
     NtkMapController? mapController,
-  }) : controller = mapController ?? ctl.NtkMapControllerPlatform(viewId: createUniqueUid(count: 6));
+  }) : controller = mapController ??
+            ctl.NtkMapControllerPlatform(viewId: createUniqueUid(count: 6));
 
   /// **[onCreateStart]** Callback when map start create
   final Function()? onCreateStart;

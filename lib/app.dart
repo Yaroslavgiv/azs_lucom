@@ -16,24 +16,25 @@ class AzsApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final auth = ref.watch(authStateProvider);
     final userId = auth.asData?.value?.id;
+    final canAdminister =
+        userId != null && ref.watch(trustedAdminProvider).asData?.value == true;
 
-    // Changing identity also discards the previous navigation tree.
+    // Identity or privilege changes discard all routes, including admin dialogs.
     return MaterialApp(
-      key: ValueKey(userId),
+      key: ValueKey((userId, canAdminister)),
       title: 'АЗС — заявки и ТО',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.dark,
       home: auth.when(
         skipLoadingOnRefresh: false,
-      skipLoadingOnReload: false,
+        skipLoadingOnReload: false,
         data: (user) {
           if (user == null) return const LoginPage();
           return _AuthenticatedHome(userId: user.id);
         },
         loading: () => const _LoadingScreen(),
-        error: (_, _) => const _AccessPaused(
-          message: 'Не удалось подтвердить авторизацию.',
-        ),
+        error: (_, _) =>
+            const _AccessPaused(message: 'Не удалось подтвердить авторизацию.'),
       ),
     );
   }
@@ -75,7 +76,8 @@ class _AuthenticatedHome extends ConsumerWidget {
           );
         }
         return const _AccessPaused(
-          message: 'Рабочие данные временно недоступны до внедрения '
+          message:
+              'Рабочие данные временно недоступны до внедрения '
               'разграничения доступа. Обратитесь к администратору.',
         );
       },
@@ -89,9 +91,7 @@ class _LoadingScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return const AppBackground(
-      child: Scaffold(
-        body: Center(child: CircularProgressIndicator()),
-      ),
+      child: Scaffold(body: Center(child: CircularProgressIndicator())),
     );
   }
 }

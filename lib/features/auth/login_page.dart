@@ -178,9 +178,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                         )
                       else ...[
                         AppPrimaryButton(
-                          label: _isRegister
-                              ? 'Отправить заявку'
-                              : 'Войти',
+                          label: _isRegister ? 'Отправить заявку' : 'Войти',
                           icon: _isRegister
                               ? Icons.person_add_alt_1
                               : Icons.login,

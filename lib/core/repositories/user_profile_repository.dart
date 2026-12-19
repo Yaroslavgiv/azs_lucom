@@ -20,19 +20,15 @@ class UserProfileRepository {
 
   /// Only server-confirmed snapshots may authorize a session.
   Stream<UserProfile?> watchProfile(String userId) {
-    return _users
-        .doc(userId)
-        .snapshots(includeMetadataChanges: true)
-        .map((snapshot) {
-          if (snapshot.metadata.isFromCache ||
-              snapshot.metadata.hasPendingWrites) {
-            return null;
-          }
-          final data = snapshot.data();
-          return data == null
-              ? null
-              : UserProfile.fromFirestore(snapshot.id, data);
-        });
+    return _users.doc(userId).snapshots(includeMetadataChanges: true).map((
+      snapshot,
+    ) {
+      if (snapshot.metadata.isFromCache || snapshot.metadata.hasPendingWrites) {
+        return null;
+      }
+      final data = snapshot.data();
+      return data == null ? null : UserProfile.fromFirestore(snapshot.id, data);
+    });
   }
 
   Future<void> submitRegistrationRequest({
@@ -43,43 +39,45 @@ class UserProfileRepository {
     final userRef = _users.doc(userId);
     final requestRef = _requests.doc(userId);
     final name = displayName.trim();
-    await _firestore.runTransaction((transaction) async {
-      final profile = await transaction.get(userRef);
-      final registration = await transaction.get(requestRef);
-      if (profile.exists && registration.exists) return;
-      if (profile.exists) {
-        final data = profile.data()!;
-        if (data['status'] != AccountStatus.pending.id ||
-            data['role'] != AppRole.specialist.id ||
-            data['email'] != email) {
-          return;
-        }
-      }
-      if (registration.exists && !profile.exists) {
-        throw StateError('Registration requires administrator review');
-      }
-      final identity = <String, Object?>{
-        'email': email,
-        'displayName': name.isEmpty ? email : name,
-        'status': AccountStatus.pending.id,
-        'createdAt': FieldValue.serverTimestamp(),
-        'reviewedAt': null,
-        'reviewedBy': null,
-      };
-      if (!profile.exists) {
-        transaction.set(userRef, {
-          ...identity,
-          'role': AppRole.specialist.id,
-        });
-      }
-      if (!registration.exists) {
-        transaction.set(requestRef, {
-          ...identity,
-          'requestedRole': AppRole.specialist.id,
-          'reviewNote': null,
-        });
-      }
-    }).timeout(firestoreTimeout);
+    await _firestore
+        .runTransaction((transaction) async {
+          final profile = await transaction.get(userRef);
+          final registration = await transaction.get(requestRef);
+          if (profile.exists && registration.exists) return;
+          if (profile.exists) {
+            final data = profile.data()!;
+            if (data['status'] != AccountStatus.pending.id ||
+                data['role'] != AppRole.specialist.id ||
+                data['email'] != email) {
+              return;
+            }
+          }
+          if (registration.exists && !profile.exists) {
+            throw StateError('Registration requires administrator review');
+          }
+          final identity = <String, Object?>{
+            'email': email,
+            'displayName': name.isEmpty ? email : name,
+            'status': AccountStatus.pending.id,
+            'createdAt': FieldValue.serverTimestamp(),
+            'reviewedAt': null,
+            'reviewedBy': null,
+          };
+          if (!profile.exists) {
+            transaction.set(userRef, {
+              ...identity,
+              'role': AppRole.specialist.id,
+            });
+          }
+          if (!registration.exists) {
+            transaction.set(requestRef, {
+              ...identity,
+              'requestedRole': AppRole.specialist.id,
+              'reviewNote': null,
+            });
+          }
+        })
+        .timeout(firestoreTimeout);
   }
 
   Stream<List<RegistrationRequest>> watchPendingRequests() {
@@ -92,7 +90,9 @@ class UserProfileRepository {
             return <RegistrationRequest>[];
           }
           final items = snapshot.docs
-              .map((doc) => RegistrationRequest.fromFirestore(doc.id, doc.data()))
+              .map(
+                (doc) => RegistrationRequest.fromFirestore(doc.id, doc.data()),
+              )
               .toList();
           items.sort((a, b) {
             final left = a.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
@@ -164,11 +164,14 @@ class UserProfileRepository {
     required AppRole role,
     required String reviewerId,
   }) async {
-    await _users.doc(userId).set({
-      'role': role.id,
-      'status': AccountStatus.approved.id,
-      'reviewedAt': FieldValue.serverTimestamp(),
-      'reviewedBy': reviewerId,
-    }, SetOptions(merge: true)).timeout(firestoreTimeout);
+    await _users
+        .doc(userId)
+        .set({
+          'role': role.id,
+          'status': AccountStatus.approved.id,
+          'reviewedAt': FieldValue.serverTimestamp(),
+          'reviewedBy': reviewerId,
+        }, SetOptions(merge: true))
+        .timeout(firestoreTimeout);
   }
 }

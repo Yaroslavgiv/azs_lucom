@@ -33,13 +33,9 @@ class PendingApprovalPage extends ConsumerWidget {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Icon(
-                        isRejected
-                            ? Icons.block
-                            : Icons.hourglass_top_rounded,
+                        isRejected ? Icons.block : Icons.hourglass_top_rounded,
                         size: 40,
-                        color: isRejected
-                            ? AppColors.error
-                            : AppColors.warning,
+                        color: isRejected ? AppColors.error : AppColors.warning,
                       ),
                       const SizedBox(height: 16),
                       Text(

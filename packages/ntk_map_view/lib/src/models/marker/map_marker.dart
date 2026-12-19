@@ -16,11 +16,11 @@ class MapMarker {
   }) : id = id ?? createUniqueUid(isNumberEnabled: false);
 
   Map<String, dynamic> toMap() => <String, dynamic>{
-    'id': id,
-    'point': point.toJson(),
-    'popup': popup?.toMap(),
-    'icon': icon?.toMap(),
-  };
+        'id': id,
+        'point': point.toJson(),
+        'popup': popup?.toMap(),
+        'icon': icon?.toMap(),
+      };
 
   String toJs() => jsonEncode(toMap());
 }

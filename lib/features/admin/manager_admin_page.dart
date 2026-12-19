@@ -76,10 +76,7 @@ class _ManagerAdminPageState extends ConsumerState<ManagerAdminPage>
     try {
       await ref
           .read(userProfileRepositoryProvider)
-          .rejectRegistration(
-            userId: request.id,
-            reviewerId: reviewer.id,
-          );
+          .rejectRegistration(userId: request.id, reviewerId: reviewer.id);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('${request.displayName}: заявка отклонена')),
@@ -112,11 +109,7 @@ class _ManagerAdminPageState extends ConsumerState<ManagerAdminPage>
     try {
       await ref
           .read(userProfileRepositoryProvider)
-          .updateUserRole(
-            userId: user.id,
-            role: role,
-            reviewerId: reviewer.id,
-          );
+          .updateUserRole(userId: user.id, role: role, reviewerId: reviewer.id);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('${user.email}: роль ${role.labelRu}')),
@@ -223,8 +216,7 @@ class _ManagerAdminPageState extends ConsumerState<ManagerAdminPage>
                 ),
                 IconButton(
                   tooltip: 'Выйти',
-                  onPressed: () =>
-                      ref.read(authRepositoryProvider).signOut(),
+                  onPressed: () => ref.read(authRepositoryProvider).signOut(),
                   icon: const Icon(Icons.logout),
                 ),
               ],
@@ -257,7 +249,7 @@ class _ManagerAdminPageState extends ConsumerState<ManagerAdminPage>
                   final role = await _pickRole(
                     title: 'Назначить роль при одобрении',
                   );
-                  if (role == null) return;
+                  if (!mounted || role == null) return;
                   await _approve(request, role: role);
                 },
                 onReject: _reject,
@@ -269,7 +261,7 @@ class _ManagerAdminPageState extends ConsumerState<ManagerAdminPage>
                     title: 'Изменить роль',
                     initial: user.role,
                   );
-                  if (role == null) return;
+                  if (!mounted || role == null) return;
                   await _changeRole(user, role);
                 },
               ),

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:azs_app/app.dart';
 import 'package:azs_app/core/models/app_role.dart';
 import 'package:azs_app/core/models/auth_user.dart';
+import 'package:azs_app/core/models/registration_request.dart';
 import 'package:azs_app/core/models/user_profile.dart';
 import 'package:azs_app/core/providers/app_providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -65,5 +66,66 @@ void main() {
     expect(find.textContaining('first@example.test'), findsNothing);
     expect(find.textContaining('Рабочие данные временно'), findsNothing);
     expect(databaseReads, 0);
+  });
+
+  testWidgets('revoked admin permissions dismiss an open role dialog', (
+    tester,
+  ) async {
+    final profiles = StreamController<UserProfile?>();
+    addTearDown(profiles.close);
+    const admin = UserProfile(
+      id: 'admin',
+      email: 'admin@example.test',
+      displayName: 'Admin',
+      role: AppRole.admin,
+      status: AccountStatus.approved,
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authStateProvider.overrideWith(
+            (ref) => Stream.value(
+              const AuthUser(id: 'admin', email: 'admin@example.test'),
+            ),
+          ),
+          currentUserProfileProvider.overrideWith((ref) => profiles.stream),
+          trustedAdminProvider.overrideWith(
+            (ref) async =>
+                ref
+                    .watch(currentUserProfileProvider)
+                    .asData
+                    ?.value
+                    ?.canManageUsers ??
+                false,
+          ),
+          pendingRegistrationRequestsProvider.overrideWith(
+            (ref) => Stream.value(const [
+              RegistrationRequest(
+                id: 'pending',
+                email: 'pending@example.test',
+                displayName: 'Pending',
+                status: AccountStatus.pending,
+                requestedRole: AppRole.specialist,
+              ),
+            ]),
+          ),
+          managedUsersProvider.overrideWith(
+            (ref) => Stream.value(const <UserProfile>[]),
+          ),
+        ],
+        child: const AzsApp(),
+      ),
+    );
+    profiles.add(admin);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Одобрить'));
+    await tester.pumpAndSettle();
+    expect(find.text('Назначить роль при одобрении'), findsOneWidget);
+
+    profiles.add(admin.copyWith(role: AppRole.specialist));
+    await tester.pumpAndSettle();
+    expect(find.text('Назначить роль при одобрении'), findsNothing);
+    expect(find.text('pending@example.test'), findsNothing);
+    expect(find.textContaining('Рабочие данные временно'), findsOneWidget);
   });
 }

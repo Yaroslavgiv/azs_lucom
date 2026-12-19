@@ -62,9 +62,10 @@ class NtkMapControllerPlatform implements NtkMapController {
   @override
   Future<MapCameraState?> getCameraState() async {
     try {
-      final Object? result =
-          js_util.globalContext.callMethodVarArgs('_getCameraStateJson'.toJS, <js_util.JSAny?>[viewId.toJS])
-              as Object?;
+      final Object? result = js_util.globalContext.callMethodVarArgs(
+        '_getCameraStateJson'.toJS,
+        <js_util.JSAny?>[viewId.toJS],
+      ) as Object?;
       if (result is! String || result.isEmpty) {
         return null;
       }
@@ -96,8 +97,10 @@ class NtkMapControllerPlatform implements NtkMapController {
   ///buttons with **[names]**
   ///and callbacks **[acts]**
   @override
-  Future<MapMarker> addMarker(
-      {required MapMarker marker, bool noCluster = false}) async {
+  Future<MapMarker> addMarker({
+    required MapMarker marker,
+    bool noCluster = false,
+  }) async {
     if (marker.popup?.buttons != null && marker.popup!.buttons!.isNotEmpty) {
       for (int index = 0; index < marker.popup!.buttons!.length; index++) {
         final String id = createUniqueUid(count: 8, isNumberEnabled: false);
@@ -166,14 +169,15 @@ class NtkMapControllerPlatform implements NtkMapController {
     _callMethod('_clearAllPolyline', const <js_util.JSAny?>[]);
   }
 
-  @override
   Future<void> invalidateSize() async {
     _callMethod('_resizeMap', const <js_util.JSAny?>[]);
   }
 
   @override
-  Future<void> loadFontFromAsset(
-      {required String fontName, required String fontPath}) async {
+  Future<void> loadFontFromAsset({
+    required String fontName,
+    required String fontPath,
+  }) async {
     final String font = await loadFontAsBase64(fontPath);
     _callMethod('_setNewFont', <js_util.JSAny?>[
       fontName.toJS,
