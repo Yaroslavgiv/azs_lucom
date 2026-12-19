@@ -12,17 +12,25 @@ API = "https://api.azs.test:8000"
 def main() -> None:
     config = ssl.create_default_context(cafile=str(Path(".local-tls/ca.pem")))
     with httpx.Client(verify=config, trust_env=False, timeout=5) as client:
-        for _ in range(90):
+        ready_status = discovery_status = "not attempted"
+        for attempt in range(90):
             try:
                 ready = client.get(f"{API}/api/v1/health/ready")
+                ready_status = str(ready.status_code)
+            except httpx.HTTPError as error:
+                ready_status = type(error).__name__
+            try:
                 discovery = client.get(f"{ISSUER}/.well-known/openid-configuration")
-                if ready.status_code == discovery.status_code == 200:
-                    break
-            except httpx.HTTPError:
-                pass
+                discovery_status = str(discovery.status_code)
+            except httpx.HTTPError as error:
+                discovery_status = type(error).__name__
+            if ready_status == discovery_status == "200":
+                break
+            if attempt % 10 == 0:
+                print(f"Waiting: API={ready_status}; Keycloak={discovery_status}", flush=True)
             time.sleep(2)
         else:
-            raise RuntimeError("Local stack did not start")
+            raise RuntimeError(f"Local stack did not start: API={ready_status}; IdP={discovery_status}")
         metadata = discovery.json()
         assert metadata["issuer"] == ISSUER
         assert "S256" in metadata["code_challenge_methods_supported"]

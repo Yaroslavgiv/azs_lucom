@@ -67,6 +67,11 @@ jobs:
         run: docker compose --env-file .env.local -p azs-ci-auth -f compose.yaml -f compose.keycloak.yaml up -d --build
       - name: Check real realm and protected API
         run: python keycloak/smoke.py
+      - name: Diagnose isolated stack on failure
+        if: failure()
+        run: |
+          docker compose --env-file .env.local -p azs-ci-auth -f compose.yaml -f compose.keycloak.yaml ps -a
+          docker compose --env-file .env.local -p azs-ci-auth -f compose.yaml -f compose.keycloak.yaml logs --no-color --tail=100 api keycloak | python keycloak/redact_logs.py
       - name: Remove isolated test stack
         if: always()
         run: docker compose --env-file .env.local -p azs-ci-auth -f compose.yaml -f compose.keycloak.yaml down -v
