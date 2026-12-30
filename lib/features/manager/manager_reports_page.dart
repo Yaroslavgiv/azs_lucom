@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/constants.dart';
 import '../../core/providers/app_providers.dart';
-import '../../core/services/sync_service.dart';
+
 import '../../core/theme/app_colors.dart';
 import '../../shared/widgets/app_buttons.dart';
 import '../../shared/widgets/glass_card.dart';
@@ -40,8 +40,6 @@ class _ManagerReportsPageState extends ConsumerState<ManagerReportsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final syncStatus = ref.watch(syncStatusProvider);
-
     return ListView(
       padding: const EdgeInsets.fromLTRB(24, 20, 24, 32),
       children: [
@@ -50,9 +48,9 @@ class _ManagerReportsPageState extends ConsumerState<ManagerReportsPage> {
           style: Theme.of(context).textTheme.headlineSmall,
         ),
         const SizedBox(height: 6),
-        Text(
-          'Выгрузка XLSX. Sync: ${_syncLabel(syncStatus)}',
-          style: const TextStyle(color: AppColors.textSecondary),
+        const Text(
+          'Выгрузка локальных данных XLSX',
+          style: TextStyle(color: AppColors.textSecondary),
         ),
         const SizedBox(height: 16),
         GlassCard(
@@ -124,30 +122,10 @@ class _ManagerReportsPageState extends ConsumerState<ManagerReportsPage> {
                         await export.shareEquipmentOrders(regionNovgorod);
                       }, 'Заказ Новгород'),
               ),
-              const SizedBox(height: 16),
-              AppSecondaryButton(
-                label: 'Синхронизировать сейчас',
-                icon: Icons.sync,
-                onPressed: _busy
-                    ? null
-                    : () => _run(() async {
-                        await runManualSync(ref);
-                      }, 'Синхронизация'),
-              ),
             ],
           ),
         ),
       ],
     );
-  }
-
-  String _syncLabel(SyncStatus status) {
-    return switch (status) {
-      SyncStatus.idle => 'ожидание',
-      SyncStatus.syncing => 'синхронизация…',
-      SyncStatus.offline => 'офлайн',
-      SyncStatus.error => 'ошибка',
-      SyncStatus.synced => 'актуально',
-    };
   }
 }

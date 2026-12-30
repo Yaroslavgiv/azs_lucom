@@ -6,6 +6,7 @@ import '../../core/models/backend_administration.dart';
 import '../../core/models/backend_organization.dart';
 import '../../core/services/backend_api.dart';
 import 'session.dart';
+import 'contract_screen.dart';
 
 class AdministrationScreen extends StatefulWidget {
   const AdministrationScreen({
@@ -302,8 +303,29 @@ class _AdministrationScreenState extends State<AdministrationScreen> {
             for (final entry in references.items)
               ListTile(
                 title: Text(entry.name),
-                subtitle: Text(
-                  '${entry.kind} / ${entry.code} · ред. ${entry.revision}',
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${entry.kind} / ${entry.code} · ред. ${entry.revision}',
+                    ),
+                    if (_manageReferences && entry.kind == 'request_category')
+                      TextButton.icon(
+                        icon: const Icon(Icons.schedule),
+                        label: const Text('Договорные сроки'),
+                        onPressed: () async {
+                          await Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => ContractScreen(
+                                session: widget.session,
+                                category: entry,
+                              ),
+                            ),
+                          );
+                          if (mounted) await _execute(() async {});
+                        },
+                      ),
+                  ],
                 ),
                 onTap: _manageReferences ? () => _editReference(entry) : null,
                 trailing: _manageReferences

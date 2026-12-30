@@ -5,8 +5,11 @@ class RequestData {
     this.status,
     this.result,
     this.version,
-    this.assigneeId,
-  );
+    this.assigneeId, {
+    this.dueAt,
+    this.critical = false,
+    this.overdue = false,
+  });
 
   factory RequestData.fromJson(Map<String, dynamic> json) => RequestData(
     json['id'] as String,
@@ -15,6 +18,9 @@ class RequestData {
     json['result'] as String?,
     json['version'] as int,
     json['assignee_id'] as String?,
+    dueAt: DateTime.tryParse(json['due_at'] as String? ?? ''),
+    critical: json['critical'] as bool? ?? false,
+    overdue: json['overdue'] as bool? ?? false,
   );
 
   final String id;
@@ -23,6 +29,23 @@ class RequestData {
   final String? result;
   final int version;
   final String? assigneeId;
+  final DateTime? dueAt;
+  final bool critical;
+  final bool overdue;
+
+  String get summary {
+    final local = dueAt?.toLocal();
+    String pad(int n) => n.toString().padLeft(2, '0');
+    return [
+      statusLabel,
+      if (critical) 'Критическая',
+      if (overdue) 'Просрочена',
+      if (local == null)
+        'Срок не задан'
+      else
+        'до ${pad(local.day)}.${pad(local.month)}.${local.year} ${pad(local.hour)}:${pad(local.minute)} (местное время)',
+    ].join(' · ');
+  }
 
   String get statusLabel => switch (status) {
     'new' => 'Новая',

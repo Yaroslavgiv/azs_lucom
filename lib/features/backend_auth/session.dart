@@ -1,3 +1,6 @@
+import 'package:http/http.dart' as http;
+import 'dart:async';
+import '../../core/services/backend_outbox.dart';
 import 'package:flutter_appauth/flutter_appauth.dart';
 
 import '../../core/services/backend_api.dart';
@@ -6,6 +9,7 @@ import '../../core/models/backend_assignment.dart';
 import '../../core/models/backend_administration.dart';
 import '../../core/models/backend_station.dart';
 import '../../core/models/backend_request.dart';
+import '../../core/models/backend_maintenance.dart';
 
 abstract interface class IdentitySession {
   Future<TokenResponse> signIn({required bool mfa});
@@ -70,12 +74,19 @@ class AppAuthIdentitySession implements IdentitySession {
 /// Tokens live only in process memory, never in SQLite, preferences or logs.
 /// No background refresh: the provider enforces the idle/session limits.
 class BackendSession {
-  BackendSession(this._identity, this._api, {DateTime Function()? clock})
-    : _clock = clock ?? DateTime.now;
+  BackendSession(
+    this._identity,
+    this._api, {
+    DateTime Function()? clock,
+    this.completions,
+  }) : _clock = clock ?? DateTime.now;
 
   final IdentitySession _identity;
   final BackendApi _api;
   final DateTime Function() _clock;
+  final CompletionStore? completions;
+  MaintenanceOutbox? _queue;
+  MaintenanceOutbox? get outbox => _queue;
   TokenResponse? _tokens;
   DateTime? _startedAt;
   DateTime? _lastActivity;
@@ -124,6 +135,13 @@ class BackendSession {
     _tokens = tokens;
     _startedAt = _clock();
     _lastActivity = _startedAt;
+    final store = completions;
+    if (store != null &&
+        profile.role == 'specialist' &&
+        profile.permissions.contains('maintenance.complete')) {
+      _queue = MaintenanceOutbox(store, profile.id, clock: _clock);
+      unawaited(retryCompletions());
+    }
     return profile;
   }
 
@@ -139,11 +157,25 @@ class BackendSession {
 
   Future<BackendProfile> refreshProfile() => _authorized(_api.fetchProfile);
 
+  Future<Map<StationFilter, int>> overview({
+    String? managementId,
+    String? departmentId,
+    String? crewId,
+  }) => _authorized(
+    (token) => _api.overview(
+      token,
+      managementId: managementId,
+      departmentId: departmentId,
+      crewId: crewId,
+    ),
+  );
+
   Future<ResultPage<StationSummary>> fetchStations({
     String? crewId,
     String? managementId,
     String? departmentId,
     String? regionId,
+    StationFilter? attention,
     int limit = 50,
     int offset = 0,
   }) => _authorized(
@@ -153,6 +185,7 @@ class BackendSession {
       managementId: managementId,
       departmentId: departmentId,
       regionId: regionId,
+      attention: attention,
       limit: limit,
       offset: offset,
     ),
@@ -204,6 +237,12 @@ class BackendSession {
   Future<ResultPage<ReferenceEntry>> fetchReferences({int offset = 0}) =>
       _authorized((token) => _api.fetchReferences(token, offset: offset));
 
+  Future<ResultPage<ContractTerms>> contracts(String id, int offset) =>
+      _authorized((token) => _api.contracts(token, id, offset));
+
+  Future<ContractTerms> publishTerms(String id, ContractTerms terms) =>
+      _authorized((token) => _api.publishTerms(token, id, terms));
+
   Future<ReferenceEntry> createReference(
     String kind,
     String code,
@@ -236,6 +275,65 @@ class BackendSession {
 
   Future<void> archiveStation(StationCardData card) =>
       _authorized((token) => _api.archiveStation(token, card));
+
+  Future<MaintenancePage> fetchMaintenance(MaintenanceQuery query) async {
+    final page = await _authorized(
+      (token) => _api.fetchMaintenance(token, query),
+    );
+    final queue = _queue;
+    if (queue == null) return page;
+    final local = await queue.store.conflictsById(queue.owner, [
+      for (final row in page.items) row.id,
+    ]);
+    return MaintenancePage(
+      page.items,
+      page.total,
+      page.currentMonth,
+      localConflicts: local,
+    );
+  }
+
+  Future<MaintenanceCycle> completeMaintenance(MaintenanceCycle cycle) {
+    final queue = _queue;
+    if (queue == null) {
+      return _authorized((token) => _api.completeMaintenance(token, cycle));
+    }
+    if (expired || queue.owner != cycle.assigneeId) {
+      throw const BackendApiException(403);
+    }
+    return queue.submit(cycle, (id, version) {
+      if (_queue != queue) throw const BackendApiException(401);
+      return _authorized(
+        (token) => _api.sendCompletion(token, id, version),
+        queued: true,
+      );
+    });
+  }
+
+  /// Replay only with a still-valid access token. No extension of idle time.
+  Future<void> retryCompletions() async {
+    final tokens = _tokens;
+    final queue = _queue;
+    if (queue == null || tokens == null || expired) return;
+    try {
+      await queue.flush((id, version) {
+        if (_queue != queue ||
+            tokens != _tokens ||
+            expired ||
+            tokens.accessTokenExpirationDateTime?.isAfter(_clock()) != true) {
+          throw const CompletionPending();
+        }
+        return _api.sendCompletion(_accessToken(tokens), id, version);
+      });
+    } on BackendApiException catch (error) {
+      if (_queue == queue && {401, 403}.contains(error.statusCode)) clear();
+    } on CompletionPending {
+      // Wait for the next explicit authenticated action to renew the token.
+    } catch (_) {
+      // Local storage failures must never imply server confirmation.
+      if (_queue == queue) queue.storageError.value = true;
+    }
+  }
 
   Future<ResultPage<RequestData>> fetchRequests(String stationId, int offset) =>
       _authorized((token) => _api.fetchRequests(token, stationId, offset));
@@ -270,7 +368,10 @@ class BackendSession {
     (token) => _api.actOnRequest(token, row, commandId, action, text),
   );
 
-  Future<T> _authorized<T>(Future<T> Function(String) request) async {
+  Future<T> _authorized<T>(
+    Future<T> Function(String) request, {
+    bool queued = false,
+  }) async {
     final tokens = _tokens;
     if (tokens == null || expired) {
       clear();
@@ -290,10 +391,17 @@ class BackendSession {
       _lastActivity = _clock();
       return result;
     } on BackendApiException catch (error) {
-      if (error.statusCode != 409 && error.statusCode != 422) clear();
+      if (error.statusCode != 409 &&
+          error.statusCode != 422 &&
+          (!queued || {401, 403}.contains(error.statusCode))) {
+        clear();
+      }
       rethrow;
-    } catch (_) {
-      clear();
+    } catch (error) {
+      if (!queued ||
+          (error is! TimeoutException && error is! http.ClientException)) {
+        clear();
+      }
       rethrow;
     }
   }
@@ -315,6 +423,8 @@ class BackendSession {
   }
 
   void _clearSession() {
+    _queue?.close();
+    _queue = null;
     _tokens = null;
     _startedAt = null;
     _lastActivity = null;

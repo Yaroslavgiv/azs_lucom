@@ -1,129 +1,31 @@
-# AZS App
+# АЗС Лукома
 
-[![Flutter CI](https://github.com/Yaroslavgiv/azs_lucom/actions/workflows/flutter.yml/badge.svg)](https://github.com/Yaroslavgiv/azs_lucom/actions/workflows/flutter.yml)
-![Flutter](https://img.shields.io/badge/Flutter-3.47-02569B?logo=flutter)
-![Dart](https://img.shields.io/badge/Dart-3.11-0175C2?logo=dart)
-![Architecture](https://img.shields.io/badge/architecture-feature--first-success)
+Приложение для работы с закреплёнными АЗС, заявками и ежемесячным ТО. Flutter использует HTTPS API, вход через Keycloak и серверные права. Сервис в [backend/](backend/README.md) собирается и развёртывается независимо от Flutter. Хранилище сервиса — PostgreSQL.
 
-Offline-first Flutter-приложение для учёта заявок, технического обслуживания
-и оборудования сети АЗС в Санкт-Петербурге и Новгородской области.
+**Статус разработки** · [Сверка с ТЗ 1.5](docs/status.md) · [Матрица требований](REQUIREMENTS_TRACEABILITY.md) · [Проверки](docs/testing.md)
 
-Проект демонстрирует прикладную Flutter-разработку: локальную реляционную БД,
-двустороннюю синхронизацию с Firebase, интерактивную карту, формирование Excel
-и DOCX, feature-first структуру и автоматический quality gate.
+## Запуск тестового контура
 
-## Возможности
+1. Подготовьте изолированный PostgreSQL 17, Keycloak, локальные сертификаты и тестовые учётные записи по [инструкции входа](backend/docs/authentication.md). В Compose с Keycloak API применяет миграции Alembic при запуске. Для проверки с данными есть [учебный сценарий](backend/docs/operations.md).
+2. Для Android или iOS установите Flutter 3.47.0 и настройте разрешение тестовых DNS-имён и доверие локальной CA на устройстве. В корне выполните
 
-- авторизация через Firebase Authentication;
-- offline-first работа на базе SQLite;
-- синхронизация локальных изменений с Cloud Firestore;
-- карта АЗС на вендорном `ntk_map_view` (MapLibre) и стиле Yandex Object Storage;
-- учёт заявок, ТО, оборудования и дефектных актов;
-- экспорт рабочих отчётов в XLSX;
-- создание DOCX по шаблону;
-- фильтрация по Санкт-Петербургу и Новгородской области;
-- безопасный запуск без локальных path-пакетов и без обязательного `.env`;
-- роли руководитель / администратор / специалист и панель одобрения заявок.
+   ```sh
+   flutter pub get
+   flutter run \
+     --dart-define=AZS_OIDC_ISSUER=https://keycloak.azs.test:8443/realms/azs-local \
+     --dart-define=AZS_API_URL=https://api.azs.test:8000
+   ```
 
-## Роли и доступ — переходное ограничение
+3. Для браузера используйте [инструкцию web](backend/docs/web.md). Скрипт `sh scripts/build_local_web.sh` собирает `build/web-local` с локальным адаптером Keycloak. Обычная сборка без конфигурации показывает предупреждение и не открывает рабочие данные.
 
-До реализации серверной изоляции областей доступа рабочие разделы АЗС,
-заявок, ТО, карты и экспорта недоступны. Регистрация создаёт только
-ожидающий профиль специалиста. Управление пользователями доступно
-подтверждённому администратору после доверенного назначения.
-Подробнее: [регламент безопасности](docs/security.md).
+Вход через OIDC PKCE обязателен. Адреса выше предназначены только для локального стенда. Для клиентской сборки нужны публичные URL, секреты остаются на сервере.
 
-Схема ниже описывает сохранённую архитектуру прототипа, а не разрешённый
-доступ к рабочим данным в этом режиме.
+## Что проверить
 
-## Архитектура
+- Специалист видит свои станции, фиксирует ТО в карточке, работает с заявками. Мобильная очередь сохраняет отметку открытого цикла при обрыве связи.
+- Руководитель видит свою область, фильтрует карту и журнал, проверяет заявки, выгружает видимую страницу журнала ТО в XLSX.
+- Администратор управляет правами и справочниками. Для категории заявки можно опубликовать редакцию договорного срока.
 
-```mermaid
-flowchart TD
-    UI[Feature UI] --> P[Riverpod providers]
-    P --> R[Repositories]
-    R --> DB[(SQLite cache)]
-    R --> S[Sync service]
-    S --> FS[(Cloud Firestore)]
-    P --> X[Export and geocoding services]
-```
+[Архитектура](docs/architecture.md) · [Безопасность](docs/security.md) · [Контракты API и проверка сценария](backend/docs/operations.md)
 
-```text
-lib/
-├── core/
-│   ├── database/       # SQLite schema and connection
-│   ├── models/         # Domain and persistence models
-│   ├── providers/      # Composition root / Riverpod providers
-│   ├── repositories/   # Data-access boundaries
-│   ├── services/       # Sync, seed, export, geocoding, DOCX
-│   └── theme/          # Material 3 design system
-├── features/           # Feature-first presentation modules
-└── shared/             # Reusable UI and navigation
-```
-
-UI не обращается к SQLite, Firebase Auth или Firestore напрямую. Внешние
-системы изолированы repository/service-слоем, а зависимости собираются через
-Riverpod providers. Подробнее: [архитектурные решения](docs/architecture.md).
-
-## Поток данных
-
-1. UI записывает изменения через repository.
-2. Repository сохраняет их в SQLite и добавляет операцию в `sync_queue`.
-3. `SyncService` отправляет очередь в Firestore при наличии сети.
-4. При запуске и ручной синхронизации актуальные облачные данные обновляют кеш.
-5. Экспорт сначала пытается получить свежие данные, но остаётся доступным offline.
-
-## Быстрый старт
-
-Требования: Flutter `3.47.0`, Dart `3.11.x`, настроенный Firebase-проект.
-
-```bash
-git clone https://github.com/Yaroslavgiv/azs_lucom.git
-cd azs_lucom
-flutter pub get
-flutter run
-```
-
-Геокодирование отключено до серверной интеграции. Не передавайте сервисные ключи в Flutter.
-
-Firebase client-конфигурация не является серверным секретом. Service Account,
-keystore, пароли и приватные `.env`-файлы в репозитории запрещены.
-
-## Проверка качества
-
-```bash
-dart format --output=none --set-exit-if-changed lib test
-flutter analyze --fatal-infos
-flutter test --coverage
-flutter build apk --debug
-```
-
-GitHub Actions выполняет эти команды для каждого pull request и дополнительно
-проверяет отсутствие зависимостей на родительские локальные каталоги.
-
-Стратегия тестирования описана в [docs/testing.md](docs/testing.md).
-
-## Основной стек
-
-| Область | Технология |
-|---|---|
-| UI | Flutter, Material 3 |
-| State / DI | Riverpod |
-| Local storage | SQLite / sqflite |
-| Cloud | Firebase Auth, Cloud Firestore |
-| Map | ntk_map_view (vendored), MapLibre |
-| Reports | excel, archive, share_plus |
-| Integrations | DaData, external map applications |
-| Quality | flutter_lints, Flutter Test, GitHub Actions |
-
-## Документация
-
-- [Архитектура и границы слоёв](docs/architecture.md)
-- [Стратегия тестирования](docs/testing.md)
-- [Безопасность и конфигурация](docs/security.md)
-
-## Лицензия и данные
-
-Репозиторий предназначен для демонстрации инженерного подхода. Перед
-production-развёртыванием необходимо реализовать согласованный серверный API,
-изолировать данные и пройти испытания по ТЗ 1.5. Firebase — переходный адаптер.
+Старые адаптеры Firebase и общая база прототипа отключены. Данные прежней системы не переносились. Перед пилотом нужны отдельная миграция, эксплуатационные настройки и приёмочные испытания в контуре заказчика.

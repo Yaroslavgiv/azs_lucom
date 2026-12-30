@@ -7,22 +7,12 @@ import 'package:share_plus/share_plus.dart';
 import '../constants.dart';
 import '../database/app_database.dart';
 import 'sync_change_publisher.dart';
-import 'sync_service.dart';
 
 class ExportService {
-  ExportService(this._db, {SyncService? sync}) : _sync = sync;
+  ExportService(this._db, {SyncChangePublisher? sync}) : _sync = sync;
 
   final AppDatabase _db;
-  final SyncService? _sync;
-
-  /// Pull from Firestore when online. Returns true if used cache only.
-  Future<bool> ensureFreshData() async {
-    final sync = _sync;
-    if (sync == null) return true;
-    if (!await sync.isOnline()) return true;
-    await sync.pullAll();
-    return false;
-  }
+  final SyncChangePublisher? _sync;
 
   String _currentMonth() {
     final n = DateTime.now();
@@ -35,7 +25,6 @@ class ExportService {
   }
 
   Future<void> shareRequests() async {
-    await ensureFreshData();
     final rows = await _db.db.rawQuery('''
       SELECT s.region, r.station_number, r.type, r.request_type, r.description, r.date_created
       FROM requests r
@@ -63,7 +52,6 @@ class ExportService {
   }
 
   Future<void> shareMaintenance() async {
-    await ensureFreshData();
     final month = _currentMonth();
     final rows = await _db.db.rawQuery(
       '''
@@ -98,7 +86,6 @@ class ExportService {
 
   /// Все оборудование по всем станциям, сгруппировано по станциям.
   Future<void> shareEquipment() async {
-    await ensureFreshData();
     final rows = await _db.db.rawQuery('''
       SELECT s.region, s.number AS station_number, s.name, s.address,
         e.category, e.description
@@ -120,7 +107,6 @@ class ExportService {
 
   /// Полная выгрузка заявок с заказом оборудования по региону.
   Future<void> shareEquipmentOrders(String region) async {
-    await ensureFreshData();
     final rows = await _queryEquipmentOrderRequests(region);
     final grouped = _groupRequestsByStation(rows);
     final exportDate = _today();
@@ -142,7 +128,6 @@ class ExportService {
 
   /// Свежие заявки с заказом оборудования с даты последней выгрузки.
   Future<void> shareFreshEquipmentOrders(String region) async {
-    await ensureFreshData();
     final lastExportDate = await _db.getMeta(
       equipmentOrdersExportDateMetaKey(region),
     );

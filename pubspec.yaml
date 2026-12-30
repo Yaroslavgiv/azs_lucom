@@ -26,11 +26,7 @@ dependencies:
   webviewimage: ^0.0.6
   intl: ^0.20.2
   archive: ^3.6.1
-  firebase_core: ^4.13.0
-  cloud_firestore: ^6.8.0
-  firebase_auth: ^6.5.7
   flutter_appauth: ^12.1.0
-  connectivity_plus: ^7.3.1
   sqflite_common_ffi: ^2.4.0+3
   sqflite_common_ffi_web: ^1.1.1
   pointer_interceptor: 0.10.1+2
@@ -61,9 +57,6 @@ flutter_launcher_icons:
 flutter:
   uses-material-design: true
   assets:
-    - assets/stations_yandex.json
-    - assets/operational_data.json
-    - assets/station_equipment.json
     - assets/templates/defect_act_template.docx
     - packages/ntk_map_view/lib/assets/map.html
     - packages/ntk_map_view/lib/assets/map_mobile.html

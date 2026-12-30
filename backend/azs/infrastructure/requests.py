@@ -1,7 +1,9 @@
 from dataclasses import asdict
+from datetime import UTC, datetime
 from hashlib import sha256
 from json import dumps
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.engine import Engine
@@ -20,8 +22,10 @@ from azs.application.requests import (
     RequestView,
 )
 from azs.domain.access import Principal
+from azs.domain.contracts import overdue
 from azs.domain.request_workflow import InvalidTransition, next_status
 from azs.infrastructure.assignments import eligible_specialists_query
+from azs.infrastructure.contracts import apply_terms
 from azs.infrastructure.models import (
     AuditEvent,
     Comment,
@@ -41,7 +45,10 @@ from azs.infrastructure.organization import active_assignment, station_query
 
 
 def _view(row: Request) -> RequestView:
-    return RequestView(**{field: getattr(row, field) for field in RequestView.__dataclass_fields__})
+    return RequestView(
+        overdue=overdue(row.status, row.due_at, datetime.now(UTC)),
+        **{field: getattr(row, field) for field in RequestView.__dataclass_fields__ if field != "overdue"},
+    )
 
 
 def _visible(actor: Principal):
@@ -121,7 +128,8 @@ def _notify_exception(session: Session, row: Request, assignment: StationAssignm
 
 
 class SqlAlchemyRequestRepository:
-    def __init__(self, engine: Engine):
+    def __init__(self, engine: Engine, zone: ZoneInfo | None = None):
+        self._zone = zone or ZoneInfo("UTC")
         self._engine = engine
 
     def list(self, actor: Principal, station_id: UUID, limit: int, offset: int) -> Page[RequestView]:
@@ -158,7 +166,7 @@ class SqlAlchemyRequestRepository:
                 replay = _replay(session, actor, command.command_id, digest)
                 if replay is not None:
                     return replay
-                category = session.get(ReferenceValue, command.category_id)
+                category = session.get(ReferenceValue, command.category_id, with_for_update={"read":True})
                 if category is None or not category.active or category.kind != "request_category":
                     raise RequestConflict()
                 assignee = assignment.specialist_id
@@ -174,6 +182,7 @@ class SqlAlchemyRequestRepository:
                     status="new" if assignee else "assignment_exception",
                     created_by=actor.user_id, updated_by=actor.user_id,
                 )
+                apply_terms(session, row, category.code, self._zone)
                 session.add(row)
                 session.flush()
                 _receipt(session, actor, row, command.command_id, digest)

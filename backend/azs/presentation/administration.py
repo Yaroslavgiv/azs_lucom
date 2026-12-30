@@ -1,14 +1,17 @@
 from collections.abc import Callable
-from typing import Annotated
+from datetime import date
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from azs.application.administration import (
     Administration,
     AdministrationConflict,
     AdministrationNotFound,
+    ContractTerms,
+    ContractView,
     ReferenceChange,
     ReferenceCreate,
     ReferenceSummary,
@@ -50,6 +53,21 @@ class ReferenceCreateBody(BaseModel):
 class ReferenceChangeBody(BaseModel):
     name: Name
     expected_version: int = Field(ge=1)
+
+
+class ContractBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    contract_version: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+    effective_from: date
+    duration_minutes: int = Field(strict=True, gt=0, le=2147483647)
+    critical: bool = Field(strict=True)
+    calendar: Literal["continuous"]
+    start: Literal["created_at"]
+
+
+class ContractPage(BaseModel):
+    items: list[ContractView]
+    total: int
 
 
 class ArchiveBody(BaseModel):
@@ -111,5 +129,17 @@ def administration_router(admin: Administration, current_principal: Callable) ->
     def archive_reference(reference_id: UUID, body: ArchiveBody,
                           actor: Annotated[Principal, Depends(write_access)]):
         return _execute(lambda: admin.archive_reference(actor, reference_id, body.expected_version))
+
+    @router.get("/admin/references/{category_id}/contracts", response_model=ContractPage)
+    def contracts(category_id: UUID, actor: Annotated[Principal, Depends(write_access)],
+                  limit: Annotated[int, Query(ge=1, le=100)] = 50,
+                  offset: Annotated[int, Query(ge=0)] = 0):
+        page = _execute(lambda: admin.contracts(actor, category_id, limit, offset))
+        return ContractPage(items=page.items, total=page.total)
+
+    @router.post("/admin/references/{category_id}/contracts", response_model=ContractView, status_code=201)
+    def publish(category_id: UUID, body: ContractBody, actor: Annotated[Principal, Depends(write_access)]):
+        terms = ContractTerms(**body.model_dump(exclude={"calendar", "start"}))
+        return _execute(lambda: admin.publish(actor, category_id, terms))
 
     return router

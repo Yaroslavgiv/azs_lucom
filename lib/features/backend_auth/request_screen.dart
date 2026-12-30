@@ -191,6 +191,18 @@ class _RequestScreenState extends State<RequestScreen> {
         if (mounted) setState(() => _detail = detail);
       });
 
+  Widget _status(RequestData item) => Text(
+    item.summary,
+    style:
+        item.overdue ||
+            (item.critical && !{'closed', 'cancelled'}.contains(item.status))
+        ? TextStyle(
+            color: Theme.of(context).colorScheme.error,
+            fontWeight: FontWeight.w600,
+          )
+        : null,
+  );
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text('Заявки — ${widget.station.number}')),
@@ -216,7 +228,7 @@ class _RequestScreenState extends State<RequestScreen> {
                 detail.request.description,
                 style: Theme.of(context).textTheme.titleLarge,
               ),
-              Text(detail.request.statusLabel),
+              _status(detail.request),
               if (detail.request.result != null)
                 Text('Результат: ${detail.request.result}'),
               Wrap(
@@ -248,7 +260,7 @@ class _RequestScreenState extends State<RequestScreen> {
               for (final request in page.items)
                 ListTile(
                   title: Text(request.description),
-                  subtitle: Text(request.statusLabel),
+                  subtitle: _status(request),
                   onTap: _busy ? null : () => _open(request.id),
                 ),
               Row(

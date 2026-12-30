@@ -5,8 +5,15 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from azs.application.organization import CrewSummary, ReadOrganization, ScopeFilter, StationSummary
-from azs.domain.access import Principal
+from azs.application.organization import (
+    Attention,
+    CrewSummary,
+    ReadOrganization,
+    ScopeFilter,
+    StationCounts,
+    StationSummary,
+)
+from azs.domain.access import AccessDenied, Principal
 from azs.presentation.access import require_permission
 
 
@@ -32,14 +39,26 @@ def organization_router(read: ReadOrganization, current_principal: Callable) -> 
     station_access = require_permission("station.read", current_principal)
     crew_access = require_permission("organization.read", current_principal)
 
+    @router.get("/overview", response_model=StationCounts)
+    def overview(principal: Annotated[Principal, Depends(crew_access)],
+                 filters: Annotated[ScopeFilter, Depends(filter_query)]) -> StationCounts:
+        try:
+            return read.overview(principal, filters)
+        except AccessDenied:
+            raise HTTPException(403) from None
+
     @router.get("/stations", response_model=StationPage)
     def stations(
         principal: Annotated[Principal, Depends(station_access)],
         filters: Annotated[ScopeFilter, Depends(filter_query)],
         limit: Annotated[int, Query(ge=1, le=100)] = 100,
         offset: Annotated[int, Query(ge=0)] = 0,
+        attention: Attention | None = None,
     ) -> StationPage:
-        page = read.stations(principal, filters, limit, offset)
+        try:
+            page = read.stations(principal, filters, limit, offset, attention)
+        except AccessDenied:
+            raise HTTPException(403) from None
         return StationPage(items=page.items, total=page.total)
 
     @router.get("/stations/{station_id}", response_model=StationSummary)

@@ -3,10 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/constants.dart';
 import '../../core/providers/app_providers.dart';
-import '../../core/services/sync_service.dart';
+
 import '../../core/theme/app_colors.dart';
 import '../../shared/widgets/app_buttons.dart';
-import '../../shared/widgets/glass_card.dart';
 
 class ExportPage extends ConsumerStatefulWidget {
   const ExportPage({super.key});
@@ -18,48 +17,14 @@ class ExportPage extends ConsumerStatefulWidget {
 class _ExportPageState extends ConsumerState<ExportPage> {
   bool _busy = false;
 
-  String _syncLabel(SyncStatus status) {
-    switch (status) {
-      case SyncStatus.idle:
-        return 'Ожидание';
-      case SyncStatus.syncing:
-        return 'Синхронизация…';
-      case SyncStatus.offline:
-        return 'Офлайн';
-      case SyncStatus.error:
-        return 'Ошибка sync';
-      case SyncStatus.synced:
-        return 'Синхронизировано';
-    }
-  }
-
-  Color _syncColor(SyncStatus status) {
-    switch (status) {
-      case SyncStatus.synced:
-        return AppColors.accent;
-      case SyncStatus.offline:
-        return AppColors.textSecondary;
-      case SyncStatus.error:
-        return AppColors.error;
-      case SyncStatus.syncing:
-      case SyncStatus.idle:
-        return AppColors.textSecondary;
-    }
-  }
-
   Future<void> _run(Future<void> Function() fn, String label) async {
     setState(() => _busy = true);
     try {
-      final sync = await ref.read(syncServiceProvider.future);
-      final usedCacheOnly = !await sync.isOnline();
       await fn();
       if (mounted) {
-        final msg = usedCacheOnly
-            ? '$label — файл отправлен (нет сети, данные из локального кеша)'
-            : '$label — файл отправлен';
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text(msg)));
+        ).showSnackBar(SnackBar(content: Text('$label — файл отправлен')));
       }
     } catch (e) {
       if (mounted) {
@@ -72,28 +37,8 @@ class _ExportPageState extends ConsumerState<ExportPage> {
     }
   }
 
-  Future<void> _syncNow() async {
-    setState(() => _busy = true);
-    try {
-      final status = await runManualSync(ref);
-      if (!mounted) return;
-      final msg = switch (status) {
-        SyncStatus.synced => 'Данные обновлены из облака',
-        SyncStatus.offline => 'Нет сети — используется локальный кеш',
-        SyncStatus.error => 'Не удалось синхронизировать',
-        _ => 'Синхронизация завершена',
-      };
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    final syncStatus = ref.watch(syncStatusProvider);
-    final userEmail = ref.watch(authStateProvider).value?.email ?? '';
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -109,11 +54,6 @@ class _ExportPageState extends ConsumerState<ExportPage> {
                     style: Theme.of(context).textTheme.headlineSmall,
                   ),
                 ),
-                IconButton(
-                  tooltip: 'Выйти',
-                  onPressed: () => ref.read(authRepositoryProvider).signOut(),
-                  icon: const Icon(Icons.logout),
-                ),
               ],
             ),
           ),
@@ -126,45 +66,6 @@ class _ExportPageState extends ConsumerState<ExportPage> {
               : ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
-                    GlassCard(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Выгрузка данных по бригаде (Новгород + Санкт-Петербург). '
-                            'При наличии сети перед отчётом подтягиваются данные из Firebase.',
-                            style: Theme.of(context).textTheme.bodyMedium,
-                          ),
-                          const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              Icon(
-                                Icons.cloud_sync,
-                                size: 18,
-                                color: _syncColor(syncStatus),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  '${_syncLabel(syncStatus)}${userEmail.isNotEmpty ? ' · $userEmail' : ''}',
-                                  style: TextStyle(
-                                    color: _syncColor(syncStatus),
-                                    fontSize: 13,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          AppSecondaryButton(
-                            label: 'Синхронизировать',
-                            icon: Icons.sync,
-                            onPressed: _syncNow,
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 16),
                     AppPrimaryButton(
                       label: 'Заявки (заявки.xlsx)',
                       icon: Icons.description_outlined,

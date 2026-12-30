@@ -7,6 +7,7 @@ import '../models/backend_assignment.dart';
 import '../models/backend_administration.dart';
 import '../models/backend_station.dart';
 import '../models/backend_request.dart';
+import '../models/backend_maintenance.dart';
 
 class BackendApiException implements Exception {
   const BackendApiException(this.statusCode, {this.mfaRequired = false});
@@ -54,12 +55,33 @@ class BackendApi {
   Future<BackendProfile> fetchProfile(String accessToken) async =>
       BackendProfile.fromJson(await _get('/api/v1/me', accessToken));
 
+  Future<Map<StationFilter, int>> overview(
+    String token, {
+    String? managementId,
+    String? departmentId,
+    String? crewId,
+  }) async {
+    final counts = await _get(
+      '/api/v1/overview',
+      token,
+      query: {
+        'crew_id': ?crewId,
+        'management_id': ?managementId,
+        'department_id': ?departmentId,
+      },
+    );
+    return {
+      for (final item in StationFilter.values) item: counts[item.name] as int,
+    };
+  }
+
   Future<ResultPage<StationSummary>> fetchStations(
     String token, {
     String? crewId,
     String? managementId,
     String? departmentId,
     String? regionId,
+    StationFilter? attention,
     int limit = 50,
     int offset = 0,
   }) async => ResultPage.fromJson(
@@ -71,6 +93,7 @@ class BackendApi {
         'offset': '$offset',
         'crew_id': ?crewId,
         'region_id': ?regionId,
+        'attention': ?attention?.name,
         'management_id': ?managementId,
         'department_id': ?departmentId,
       },
@@ -197,6 +220,27 @@ class BackendApi {
     ReferenceEntry.fromJson,
   );
 
+  String _contracts(String id) =>
+      '/api/v1/admin/references/${Uri.encodeComponent(id)}/contracts';
+
+  Future<ResultPage<ContractTerms>> contracts(
+    String token,
+    String id,
+    int offset,
+  ) async => ResultPage.fromJson(
+    await _get(_contracts(id), token, query: {'offset': '$offset'}),
+    ContractTerms.fromJson,
+  );
+
+  Future<ContractTerms> publishTerms(
+    String token,
+    String id,
+    ContractTerms terms,
+  ) async => ContractTerms.fromJson(
+    await _request('POST', _contracts(id), token, body: terms.toJson())
+        as Map<String, dynamic>,
+  );
+
   Future<ReferenceEntry> createReference(
     String token,
     String kind,
@@ -293,6 +337,32 @@ class BackendApi {
       body: {'expected_version': card.version},
     );
   }
+
+  Future<MaintenancePage> fetchMaintenance(
+    String token,
+    MaintenanceQuery query,
+  ) async => MaintenancePage.fromJson(
+    await _get('/api/v1/maintenance', token, query: query.toParams()),
+  );
+
+  Future<MaintenanceCycle> completeMaintenance(
+    String token,
+    MaintenanceCycle cycle,
+  ) => sendCompletion(token, cycle.id, cycle.version);
+
+  Future<MaintenanceCycle> sendCompletion(
+    String token,
+    String id,
+    int version,
+  ) async => MaintenanceCycle.fromJson(
+    await _request(
+          'POST',
+          '/api/v1/maintenance/${Uri.encodeComponent(id)}/complete',
+          token,
+          body: {'version': version},
+        )
+        as Map<String, dynamic>,
+  );
 
   Future<ResultPage<RequestData>> fetchRequests(
     String token,

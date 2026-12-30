@@ -63,7 +63,7 @@ def test_schema_and_roles(engine):
     with Session(engine) as session:
         assert set(session.scalars(select(Role.code))) == {"specialist", "manager", "admin"}
         assert session.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-            "0007_request_workflow"
+            "0008_maintenance"
         )
 
 
@@ -217,7 +217,7 @@ def test_database_role_scope_and_revocation(engine):
         assert repository.find(VerifiedIdentity("wrong", subject)) is None
         principal = repository.find(VerifiedIdentity(issuer, subject))
         assert principal.role == "manager"
-        assert principal.permissions == frozenset({"profile.read", "organization.read", "station.read", "assignment.manage", "reference.read", "station.manage", "request.read", "request.create", "request.act"})
+        assert principal.permissions == frozenset({"profile.read", "organization.read", "station.read", "assignment.manage", "reference.read", "station.manage", "request.read", "request.create", "request.act", "maintenance.read"})
         assert principal.management_ids == frozenset({management_id})
         with Session(engine) as session:
             user = session.get(User, user_id)
@@ -528,14 +528,18 @@ def test_administration_permissions_and_reference_versions(engine):
 
 
 def test_station_catalog_integrity_and_scope(engine):
+    from datetime import timedelta
+
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
     from azs.application.access import Authenticate, VerifiedIdentity
+    from azs.application.administration import Administration
     from azs.application.organization import ReadOrganization
     from azs.application.requests import ManageRequests
     from azs.application.stations import ManageStations
     from azs.infrastructure.access import SqlAlchemyPrincipalRepository
+    from azs.infrastructure.administration import SqlAlchemyAdministrationRepository
     from azs.infrastructure.models import (
         AuditEvent,
         CrewMember,
@@ -548,6 +552,7 @@ def test_station_catalog_integrity_and_scope(engine):
     from azs.infrastructure.requests import SqlAlchemyRequestRepository
     from azs.infrastructure.stations import SqlAlchemyStationRepository
     from azs.presentation.access import principal_dependency
+    from azs.presentation.administration import administration_router
     from azs.presentation.organization import organization_router
     from azs.presentation.requests import request_router
     from azs.presentation.stations import station_router
@@ -569,7 +574,9 @@ def test_station_catalog_integrity_and_scope(engine):
         region = Region(code=tag, name="Synthetic region")
         management = Management(code=tag, name="Synthetic management")
         category = ReferenceValue(kind="request_category", code=tag, name="Synthetic category")
-        session.add_all([manager, specialist, other, region, management, category])
+        admin = User(identity_subject=f"{tag}-admin", display_name="Test admin",
+                     role_code="admin", status="approved")
+        session.add_all([manager, specialist, other, region, management, category, admin])
         session.flush()
         department = Department(management_id=management.id, code=tag, name="Synthetic department")
         session.add(department)
@@ -590,6 +597,8 @@ def test_station_catalog_integrity_and_scope(engine):
     app.include_router(organization_router(ReadOrganization(SqlAlchemyOrganizationRepository(engine)), auth))
     app.include_router(station_router(ManageStations(SqlAlchemyStationRepository(engine)), auth))
     app.include_router(request_router(ManageRequests(SqlAlchemyRequestRepository(engine)), auth))
+    app.include_router(administration_router(Administration(SqlAlchemyAdministrationRepository(engine)), auth))
+    admin_headers = {"Authorization": "Bearer admin"}
     manager_headers = {"Authorization": "Bearer manager"}
     specialist_headers = {"Authorization": "Bearer specialist"}
     other_headers = {"Authorization": "Bearer other"}
@@ -628,9 +637,32 @@ def test_station_catalog_integrity_and_scope(engine):
                                json=payload | changes).status_code == 409
         create = {"command_id": str(uuid4()), "category_id": str(category_id), "description": "Synthetic work"}
         work_path = f"/api/v1/stations/{station_id}/requests"
+        path = f"/api/v1/admin/references/{category_id}/contracts"
+        today = datetime.now(UTC).date()
+        start = str(today)
+        terms = {"contract_version": "v1", "effective_from": start, "duration_minutes": 120,
+                 "critical": True, "calendar": "continuous", "start": "created_at"}
+        assert client.get(path, headers=manager_headers).status_code == 403
+        assert client.post(path, headers=specialist_headers, json=terms).status_code == 403
+        for invalid in [{"calendar":"unsupported"}, {"duration_minutes":0}, {"start":"unknown"}]:
+            assert client.post(path, headers=admin_headers, json=terms | invalid).status_code == 422
+        rule = client.post(path, headers=admin_headers, json=terms)
+        assert rule.status_code == 201, rule.text
+        assert client.post(path, headers=admin_headers, json=terms).status_code == 409
         created = client.post(work_path, headers=manager_headers, json=create)
         assert created.status_code == 201, created.text
         work = created.json()
+        assert work["contract_rule_id"] == rule.json()["id"]
+        assert work["critical"] and not work["overdue"]
+        assert datetime.fromisoformat(work["due_at"]) - datetime.fromisoformat(
+            work["created_at"]) == timedelta(minutes=120)
+        tomorrow = str(today + timedelta(days=1))
+        next_terms = terms | {"contract_version":"v2", "effective_from":tomorrow,
+                               "critical":False, "duration_minutes":30}
+        assert client.post(path, headers=admin_headers, json=next_terms).status_code == 201
+        entries = client.get(path, headers=admin_headers).json()["items"]
+        assert len(entries) == 2 and entries[1]["effective_to"] == tomorrow
+        assert client.get(work_path, headers=manager_headers).json()["items"][0] == work
         assert work["status"] == "new" and work["assignee_id"] == str(specialist_id)
         assert client.post(work_path, headers=manager_headers, json=create).json()["id"] == work["id"]
         assert client.post(work_path, headers=manager_headers,
@@ -691,31 +723,292 @@ def test_station_catalog_integrity_and_scope(engine):
         edit = payload | {"expected_version": card["version"], "name": "Updated"}
         change = client.patch(f"/api/v1/stations/{station_id}", headers=manager_headers, json=edit)
         assert change.status_code == 200 and change.json()["version"] > card["version"]
-        assert client.patch(f"/api/v1/stations/{station_id}", headers=manager_headers,
-                            json=edit).status_code == 409
+        assert (
+            client.patch(
+                f"/api/v1/stations/{station_id}", headers=manager_headers, json=edit
+            ).status_code
+            == 409
+        )
         new_version = change.json()["version"]
         with Session(engine) as session:
             session.add(Maintenance(station_id=UUID(station_id), period_month=date(2027, 1, 1)))
             session.commit()
-        assert client.post(f"/api/v1/stations/{station_id}/archive", headers=manager_headers,
-                           json={"expected_version": new_version}).status_code == 409
+        assert (
+            client.post(
+                f"/api/v1/stations/{station_id}/archive",
+                headers=manager_headers,
+                json={"expected_version": new_version},
+            ).status_code
+            == 409
+        )
         with Session(engine) as session:
-            maintenance = session.scalar(select(Maintenance).where(
-                Maintenance.station_id == UUID(station_id)
-            ))
+            maintenance = session.scalar(
+                select(Maintenance).where(Maintenance.station_id == UUID(station_id))
+            )
             session.delete(maintenance)
             session.commit()
-        assert client.post(f"/api/v1/stations/{station_id}/archive", headers=manager_headers,
-                           json={"expected_version": new_version}).status_code == 204
-        assert client.get(f"/api/v1/stations/{station_id}/card", headers=manager_headers).status_code == 404
+        assert (
+            client.post(
+                f"/api/v1/stations/{station_id}/archive",
+                headers=manager_headers,
+                json={"expected_version": new_version},
+            ).status_code
+            == 204
+        )
+        assert (
+            client.get(f"/api/v1/stations/{station_id}/card", headers=manager_headers).status_code
+            == 404
+        )
         assert client.get("/api/v1/stations", headers=specialist_headers).json()["total"] == 0
     with Session(engine) as session:
         audit = list(session.scalars(select(AuditEvent).where(AuditEvent.actor_id == manager_id)))
         assert {event.action for event in audit if event.entity_type == "station"} == {
-            "station.create", "station.update", "station.archive"
+            "station.create",
+            "station.update",
+            "station.archive",
         }
-        assert next(event for event in audit if event.action == "station.create").new_values[
-            "input_method"
-        ] == "coordinates"
+        assert (
+            next(event for event in audit if event.action == "station.create").new_values[
+                "input_method"
+            ]
+            == "coordinates"
+        )
         archived = session.get(Station, UUID(station_id))
         assert not archived.active
+
+
+def test_monthly_service_and_markers(engine):
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from azs.application.access import Authenticate, VerifiedIdentity
+    from azs.application.maintenance import ManageMaintenance
+    from azs.application.organization import ReadOrganization
+    from azs.infrastructure.access import SqlAlchemyPrincipalRepository
+    from azs.infrastructure.maintenance import SqlAlchemyMaintenanceRepository
+    from azs.infrastructure.models import AuditEvent, CrewMember, Request
+    from azs.infrastructure.organization import SqlAlchemyOrganizationRepository
+    from azs.presentation.access import principal_dependency
+    from azs.presentation.maintenance import maintenance_router
+    from azs.presentation.organization import organization_router
+
+    tag = uuid4().hex
+    issuer = "https://local.test/realms/test"
+
+    class Verifier:
+        def verify(self, token: str):
+            return VerifiedIdentity(issuer, f"{tag}-{token}", "2")
+
+    with Session(engine) as session, session.begin():
+        users = {
+            name: User(
+                identity_subject=f"{tag}-{name}",
+                display_name=name,
+                role_code=role,
+                status="approved",
+            )
+            for name, role in (
+                ("tech", "specialist"),
+                ("other", "specialist"),
+                ("manager", "manager"),
+                ("outside", "manager"),
+                ("admin", "admin"),
+            )
+        }
+        region = Region(code=tag, name="Test")
+        org = Management(code=tag, name="Test")
+        category = ReferenceValue(kind="request_category", code=tag, name="Test")
+        session.add_all([region, org, category, *users.values()])
+        session.flush()
+        dept = Department(management_id=org.id, code=tag, name="Test")
+        session.add(dept)
+        session.flush()
+        crew = Crew(department_id=dept.id, code=tag, name="Test")
+        station = Station(number=tag, name="Test", address="Test", region_id=region.id)
+        session.add_all([crew, station])
+        session.flush()
+        tech, manager = users["tech"].id, users["manager"].id
+        station_id, crew_id, category_id = station.id, crew.id, category.id
+        member = CrewMember(user_id=tech, crew_id=crew.id)
+        assignment = StationAssignment(
+            station_id=station_id,
+            crew_id=crew.id,
+            specialist_id=tech,
+            starts_at=datetime.now(UTC) - timedelta(days=70),
+        )
+        session.add_all([member, assignment, UserScope(user_id=manager, department_id=dept.id)])
+        session.flush()
+        member_id, assignment_id = member.id, assignment.id
+
+    service = SqlAlchemyMaintenanceRepository(engine, ZoneInfo("UTC"))
+    now = datetime.now(UTC)
+    month = now.date().replace(day=1)
+    previous = (month - timedelta(days=1)).replace(day=1)
+    service.rollover(now.replace(day=1) - timedelta(days=33))
+    assert service.rollover()[0] >= 1
+    assert service.rollover() == (0, 0)
+    app = FastAPI()
+    auth = principal_dependency(
+        Authenticate(Verifier(), SqlAlchemyPrincipalRepository(engine, issuer))
+    )
+    app.include_router(maintenance_router(ManageMaintenance(service), auth))
+    app.include_router(
+        organization_router(ReadOrganization(SqlAlchemyOrganizationRepository(engine)), auth)
+    )
+
+    def headers(role):
+        return {"Authorization": f"Bearer {role}"}
+
+    journal = "/api/v1/maintenance"
+    detail = f"/api/v1/stations/{station_id}"
+    with TestClient(app) as client:
+
+        def color():
+            return client.get(detail, headers=headers("manager")).json()["marker_color"]
+
+        assert client.get("/api/v1/overview", headers=headers("tech")).status_code == 403
+        assert (
+            client.get("/api/v1/stations?attention=late", headers=headers("tech")).status_code
+            == 403
+        )
+        assert client.get("/api/v1/overview", headers=headers("outside")).json()["pending"] == 0
+        assert client.get("/api/v1/overview", headers=headers("manager")).json()["pending"] == 1
+        assert color() == "yellow"
+        assert client.get(journal).status_code == 401
+        assert client.get(journal, headers=headers("admin")).status_code == 403
+        assert (
+            client.get(
+                journal, headers=headers("manager"), params={"month": "2026-03-19"}
+            ).status_code
+            == 422
+        )
+        for role in ["other", "outside"]:
+            assert client.get(journal, headers=headers(role)).json()["total"] == 0
+        assert (
+            client.get(journal, headers=headers("manager"), params={"crew_id": uuid4()}).json()[
+                "total"
+            ]
+            == 0
+        )
+        page = client.get(journal, headers=headers("tech"), params={"limit": 1}).json()
+        assert page["current_month"] == str(month)
+        assert page["total"] == 2 and len(page["items"]) == 1
+        item = page["items"][0]
+        assert item["can_complete"] and item["assignee_id"] == str(tech)
+        assert item["status"] == "pending" and item["period_month"] == str(month)
+        filters = {
+            "station_id": station_id,
+            "crew_id": crew_id,
+            "status": "overdue",
+            "assignee_id": tech,
+        }
+        overdue = client.get(journal, headers=headers("manager"), params=filters).json()
+        assert overdue["total"] == 1 and not overdue["items"][0]["can_complete"]
+        assert (
+            client.post(
+                journal + "/" + overdue["items"][0]["id"] + "/complete",
+                headers=headers("tech"),
+                json={"version": 2},
+            ).status_code
+            == 409
+        )
+        path = f"{journal}/{item['id']}/complete"
+
+        def complete(role, **body):
+            return client.post(path, headers=headers(role), json={"version": 1} | body)
+
+        assert complete("manager").status_code == 403
+        assert complete("other").status_code == 404
+        assert complete("tech", version=99).status_code == 409
+        assert complete("tech", completed_by=str(manager)).status_code == 422
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            a, b = list(pool.map(complete, ["tech", "tech"]))
+        assert a.status_code == b.status_code == 200 and a.json() == b.json()
+        assert a.json()["completed_by"] == str(tech) and a.json()["status"] == "completed"
+        assert color() == "green"
+        with Session(engine) as session, session.begin():
+            events = list(
+                session.scalars(
+                    select(AuditEvent).where(
+                        AuditEvent.entity_id == UUID(item["id"]),
+                        AuditEvent.action == "maintenance.complete",
+                    )
+                )
+            )
+            assert len(events) == 1 and events[0].actor_id == tech
+            request = Request(
+                station_id=station_id, category_id=category_id, critical=True, description="Test"
+            )
+            session.add(request)
+            session.flush()
+            request_id = request.id
+        assert color() == "red"
+        with Session(engine) as session, session.begin():
+            work = session.get(Request, request_id)
+            work.critical = False
+            work.due_at = now - timedelta(minutes=1)
+        assert color() == "red"
+        counts = client.get("/api/v1/overview", headers=headers("manager")).json()
+        assert counts == {
+            "open": 1,
+            "late": 1,
+            "critical": 0,
+            "completed": 1,
+            "pending": 0,
+            "missed": 0,
+        }
+        for key, count in counts.items():
+            items = client.get(
+                "/api/v1/stations", headers=headers("manager"), params={"attention": key}
+            )
+            assert items.json()["total"] == count
+        with Session(engine) as session, session.begin():
+            work = session.get(Request, request_id)
+            work.closed_at, work.status = now, "closed"
+        assert color() == "green"
+        with Session(engine) as session, session.begin():
+            session.add(
+                Maintenance(
+                    station_id=station_id,
+                    period_month=previous,
+                    assignment_id=assignment_id,
+                    assignee_id=tech,
+                )
+            )
+            session.get(CrewMember, member_id).active = False
+        assert color() == "red"
+        assert complete("tech").status_code == 404
+        assert client.get(journal, headers=headers("tech")).json()["total"] == 0
+        assert service.rollover()[1] == 1
+        assert client.get(journal, headers=headers("manager"), params=filters).json()["total"] == 2
+
+
+def test_local_demo_requires_approved_roles_and_is_not_reapplied(engine):
+    from azs.demo import CODE, populate
+
+    manager, tech = uuid4(), uuid4()
+    with Session(engine) as session, session.begin():
+        for identity, role in [(manager, "manager"), (tech, "specialist")]:
+            session.add(
+                User(
+                    identity_subject=str(identity),
+                    role_code=role,
+                    display_name="Test",
+                    status="approved",
+                )
+            )
+    with pytest.raises(ValueError):
+        populate(engine, tech, manager)
+    populate(engine, manager, tech)
+    with pytest.raises(ValueError):
+        populate(engine, manager, tech)
+    with Session(engine) as session:
+        station = session.scalars(select(Station).where(Station.number == CODE)).one()
+        assigned = session.scalar(
+            select(StationAssignment).where(StationAssignment.station_id == station.id)
+        )
+        assert session.get(User, assigned.specialist_id).identity_subject == str(tech)
