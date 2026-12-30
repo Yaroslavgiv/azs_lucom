@@ -1,10 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/providers/app_providers.dart';
 import '../../core/theme/app_colors.dart';
 import '../../shared/widgets/app_background.dart';
-import '../admin/manager_admin_page.dart';
 import '../map/map_page.dart';
 import 'manager_overview_page.dart';
 import 'manager_reports_page.dart';
@@ -28,7 +26,6 @@ class _ManagerWebShellState extends ConsumerState<ManagerWebShell> {
     (Icons.assignment_outlined, Icons.assignment, 'Заявки'),
     (Icons.local_gas_station_outlined, Icons.local_gas_station, 'Станции'),
     (Icons.assessment_outlined, Icons.assessment, 'Отчёты'),
-    (Icons.group_outlined, Icons.group, 'Пользователи'),
   ];
 
   static const _pages = [
@@ -37,12 +34,10 @@ class _ManagerWebShellState extends ConsumerState<ManagerWebShell> {
     ManagerRequestsPage(),
     ManagerStationsPage(),
     ManagerReportsPage(),
-    ManagerAdminPage(),
   ];
 
   @override
   Widget build(BuildContext context) {
-    final profile = ref.watch(currentUserProfileProvider).valueOrNull;
     final wide = MediaQuery.sizeOf(context).width >= 980;
 
     return AppBackground(
@@ -70,28 +65,14 @@ class _ManagerWebShellState extends ConsumerState<ManagerWebShell> {
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                       const SizedBox(height: 4),
-                      Text(
-                        profile?.role.labelRu ?? 'Руководитель',
-                        style: const TextStyle(
+                      const Text(
+                        'Руководитель',
+                        style: TextStyle(
                           color: AppColors.textSecondary,
                           fontSize: 12,
                         ),
                       ),
                     ],
-                  ),
-                ),
-                trailing: Expanded(
-                  child: Align(
-                    alignment: Alignment.bottomCenter,
-                    child: Padding(
-                      padding: const EdgeInsets.only(bottom: 16),
-                      child: IconButton(
-                        tooltip: 'Выйти',
-                        onPressed: () =>
-                            ref.read(authRepositoryProvider).signOut(),
-                        icon: const Icon(Icons.logout),
-                      ),
-                    ),
                   ),
                 ),
                 destinations: [
@@ -141,12 +122,6 @@ class _ManagerWebShellState extends ConsumerState<ManagerWebShell> {
                                   ],
                                 ),
                               ),
-                            ),
-                            IconButton(
-                              tooltip: 'Выйти',
-                              onPressed: () =>
-                                  ref.read(authRepositoryProvider).signOut(),
-                              icon: const Icon(Icons.logout),
                             ),
                           ],
                         ),

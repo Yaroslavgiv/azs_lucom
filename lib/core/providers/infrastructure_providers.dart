@@ -9,7 +9,7 @@ import '../repositories/station_info_repository.dart';
 import '../repositories/station_repository.dart';
 import '../services/export_service.dart';
 import '../services/geocoder_service.dart';
-import '../services/sync_service.dart';
+import '../services/local_change_journal.dart';
 
 final databaseProvider = FutureProvider<AppDatabase>((ref) async {
   // The legacy database is shared between identities. Do not reopen it until
@@ -17,41 +17,41 @@ final databaseProvider = FutureProvider<AppDatabase>((ref) async {
   throw StateError('Operational cache is disabled until scope isolation');
 });
 
-final syncServiceProvider = FutureProvider<SyncService>((ref) async {
+final journalProvider = FutureProvider<LocalChangeJournal>((ref) async {
   final database = await ref.watch(databaseProvider.future);
-  return SyncService(database);
+  return LocalChangeJournal(database);
 });
 
 final stationRepositoryProvider = FutureProvider<StationRepository>((
   ref,
 ) async {
   final database = await ref.watch(databaseProvider.future);
-  final syncService = await ref.watch(syncServiceProvider.future);
-  return StationRepository(database, sync: syncService);
+  final journal = await ref.watch(journalProvider.future);
+  return StationRepository(database, sync: journal);
 });
 
 final requestRepositoryProvider = FutureProvider<RequestRepository>((
   ref,
 ) async {
   final database = await ref.watch(databaseProvider.future);
-  final syncService = await ref.watch(syncServiceProvider.future);
-  return RequestRepository(database, sync: syncService);
+  final journal = await ref.watch(journalProvider.future);
+  return RequestRepository(database, sync: journal);
 });
 
 final maintenanceRepositoryProvider = FutureProvider<MaintenanceRepository>((
   ref,
 ) async {
   final database = await ref.watch(databaseProvider.future);
-  final syncService = await ref.watch(syncServiceProvider.future);
-  return MaintenanceRepository(database, sync: syncService);
+  final journal = await ref.watch(journalProvider.future);
+  return MaintenanceRepository(database, sync: journal);
 });
 
 final stationInfoRepositoryProvider = FutureProvider<StationInfoRepository>((
   ref,
 ) async {
   final database = await ref.watch(databaseProvider.future);
-  final syncService = await ref.watch(syncServiceProvider.future);
-  return StationInfoRepository(database, sync: syncService);
+  final journal = await ref.watch(journalProvider.future);
+  return StationInfoRepository(database, sync: journal);
 });
 
 final equipmentRepositoryProvider = FutureProvider<EquipmentRepository>((
@@ -65,8 +65,8 @@ final defectActRepositoryProvider = FutureProvider<DefectActRepository>((
   ref,
 ) async {
   final database = await ref.watch(databaseProvider.future);
-  final syncService = await ref.watch(syncServiceProvider.future);
-  return DefectActRepository(database, sync: syncService);
+  final journal = await ref.watch(journalProvider.future);
+  return DefectActRepository(database, sync: journal);
 });
 
 final geocoderServiceProvider = FutureProvider<GeocoderService>((ref) async {
@@ -76,6 +76,6 @@ final geocoderServiceProvider = FutureProvider<GeocoderService>((ref) async {
 
 final exportServiceProvider = FutureProvider<ExportService>((ref) async {
   final database = await ref.watch(databaseProvider.future);
-  final syncService = await ref.watch(syncServiceProvider.future);
-  return ExportService(database, sync: syncService);
+  final journal = await ref.watch(journalProvider.future);
+  return ExportService(database, sync: journal);
 });
