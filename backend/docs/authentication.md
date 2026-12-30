@@ -31,13 +31,13 @@
    до тестового localhost-туннеля/сервера и доверять тестовой CA для AppAuth и HTTP.
    Не расширять сетевую доступность Compose по умолчанию. Сборка:
    ```sh
-   flutter run --dart-define=AZS_BACKEND_MODE=true \
+   flutter run \
      --dart-define=AZS_OIDC_ISSUER=https://keycloak.azs.test:8443/realms/azs-local \
      --dart-define=AZS_API_URL=https://api.azs.test:8000
    ```
    Native AppAuth выполняет Authorization Code + PKCE, системный браузер,
-   точный callback; режим новой системы не инициализирует Firebase/SQLite/seed.
-   Windows/Linux/Web пока закрыты (отдельный клиент и callback требуют проверки).
+   точный callback. Общая база прототипа закрыта. Очередь ТО хранится отдельно.
+   Для браузера используйте [изолированную сборку](web.md). Windows и Linux не поддерживаются.
    Токены хранятся только в памяти, refresh по запросу, без фонового обновления.
 6. Выход завершает локальную сессию и инициирует RP-initiated logout. При сбое
    внешнего logout токены всё равно удалены из памяти; администратор может

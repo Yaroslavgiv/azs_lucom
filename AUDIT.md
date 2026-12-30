@@ -1,5 +1,7 @@
 # Аудит AZS Lucom — ТЗ 1.5
 
+> Исторический срез. Актуальная [сверка по разделам](docs/status.md) учитывает замену Firebase, серверные заявки и ТО.
+
 > Исторический снимок аудита на указанную дату, не текущий статус. Реализации Issues #11–20 находятся в `main`; подтверждение критериев приёмки отслеживается в `REQUIREMENTS_TRACEABILITY.md` и GitHub Issues.
 
 Дата: 18.12.2026. Статический обзор основной ветки и ключевых файлов. Дерево на момент обзора: 9cf99be46a42511baa42243cf900fc8df66aa304. Основание: ТЗ 1.5 от 09.12.2026; backlog #6–38. Не является протоколом испытаний, полным построчным аудитом или подтверждением production-конфигурации. Сборка, тесты, нагрузка и действующая инфраструктура не проверялись. Подробности потенциальных уязвимостей передавать владельцу приватно; не публиковать эксплуатационные данные.
@@ -24,13 +26,13 @@
 Ссылки на файлы основной ветки приведены для навигации; при повторном аудите фиксировать конкретный commit. 
 - [README](README.md), [текущая архитектура](docs/architecture.md), [стратегия тестов](docs/testing.md): описаны feature-first, Riverpod, SQLite, Firebase, карта, экспорт, CI.
 - [Схема SQLite](lib/core/database/app_database.dart): версия 5, станции, заявки, ТО, оборудование, метаданные, очередь и сопоставление ID. Нет полной целевой модели.
-- [Station](lib/core/models/station.dart), [UserProfile](lib/core/models/user_profile.dart), [AppRole](lib/core/models/app_role.dart): базовые поля и три роли; области доступа и оргсвязи требуют расширения; полномочия управления пользователями привести к §4.2.
+- [Station](lib/core/models/station.dart), [UserProfile](https://github.com/Yaroslavgiv/azs_lucom/blob/8d5582a/lib/core/models/user_profile.dart), [AppRole](https://github.com/Yaroslavgiv/azs_lucom/blob/8d5582a/lib/core/models/app_role.dart): базовые поля и три роли; области доступа и оргсвязи требуют расширения; полномочия управления пользователями привести к §4.2.
 - [RequestRepository](lib/core/repositories/request_repository.dart): создание и закрытие, базовые поля; нет полного серверного workflow, SLA и автоматического назначения.
 - [MaintenanceRepository](lib/core/repositories/maintenance_repository.dart): месячный составной ключ, фиксация времени, выборка статусов одним запросом; серверное открытие/закрытие периода и просрочки требуют реализации.
 - [EquipmentRepository](lib/core/repositories/equipment_repository.dart): чтение оборудования; количество, модель, история, изменение и аудит требуют расширения.
 - [ManagerWebShell](lib/features/manager/manager_web_shell.dart), [ManagerStationsPage](lib/features/manager/manager_stations_page.dart), [ManagerOverviewService](lib/core/services/manager_overview_service.dart), [ManagerReportsPage](lib/features/manager/manager_reports_page.dart): UI обзора, карты, заявок, станций, пользователей и экспорта; нет подтверждения полного набора разделов, scope, редактирования станций, SLA, единых отчётных фильтров.
 - [Маркер](lib/features/map/station_marker_style.dart): изменить приоритет в соответствии с MAP-03 и добавить признаки просрочки.
-- [SyncService](lib/core/services/sync_service.dart), [SyncQueueStore](lib/core/services/sync_queue_store.dart), [SyncQueueFlusher](lib/core/services/sync_queue_flusher.dart), [SyncPushTransport](lib/core/services/sync_push_transport.dart), [FirestorePullService](lib/core/services/firestore_pull_service.dart): выделенные границы — хорошая основа для смены транспорта; требуется транзакционный outbox, стабильная идентичность, инкрементальный обмен, корректное подтверждение и защита конфликтов.
+- [SyncService](https://github.com/Yaroslavgiv/azs_lucom/blob/8d5582a/lib/core/services/sync_service.dart), [SyncQueueStore](lib/core/services/sync_queue_store.dart), [SyncQueueFlusher](lib/core/services/sync_queue_flusher.dart), [SyncPushTransport](lib/core/services/sync_push_transport.dart), [FirestorePullService](https://github.com/Yaroslavgiv/azs_lucom/blob/8d5582a/lib/core/services/firestore_pull_service.dart): выделенные границы — хорошая основа для смены транспорта; требуется транзакционный outbox, стабильная идентичность, инкрементальный обмен, корректное подтверждение и защита конфликтов.
 - [CI](.github/workflows/flutter.yml), каталог test/: наличие автоматизации и тестов не доказывает успешный прогон или охват всех требований.
 
 ## 4. Матрица покрытия требований
