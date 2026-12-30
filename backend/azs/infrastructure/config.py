@@ -1,4 +1,5 @@
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -19,6 +20,17 @@ class Settings(BaseSettings):
     oidc_authorized_party: str = "azs-mobile"
     oidc_ca_file: str | None = None
     web_origin: str | None = None
+    business_timezone: str = "UTC"
+    maintenance_scheduler: bool = True
+
+    @field_validator("business_timezone")
+    @classmethod
+    def validate_timezone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ValueError, ZoneInfoNotFoundError):
+            raise ValueError("An IANA time zone is required") from None
+        return value
 
     @model_validator(mode="after")
     def validate_oidc(self):

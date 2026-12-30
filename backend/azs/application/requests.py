@@ -45,6 +45,8 @@ class RequestView:
     closed_at: datetime | None
     due_at: datetime | None
     critical: bool
+    contract_rule_id: UUID | None
+    overdue: bool
     version: int
 
 

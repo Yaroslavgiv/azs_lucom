@@ -1,9 +1,10 @@
 from dataclasses import dataclass
+from datetime import date
 from typing import Literal, Protocol
 from uuid import UUID
 
 from azs.application.organization import Page
-from azs.domain.access import Principal
+from azs.domain.access import AccessDenied, Principal
 
 RoleCode = Literal["specialist", "manager", "admin"]
 UserStatus = Literal["pending", "approved", "rejected", "disabled"]
@@ -57,7 +58,23 @@ class ReferenceChange:
     expected_version: int
 
 
+@dataclass(frozen=True)
+class ContractTerms:
+    contract_version: str
+    effective_from: date
+    duration_minutes: int
+    critical: bool
+
+
+@dataclass(frozen=True)
+class ContractView(ContractTerms):
+    id: UUID
+    effective_to: date | None
+
+
 class AdministrationRepository(Protocol):
+    def contracts(self, category_id: UUID, limit: int, offset: int) -> Page[ContractView]: ...
+    def publish(self, actor: Principal, category_id: UUID, terms: ContractTerms) -> ContractView: ...
     def users(self, actor: Principal, limit: int, offset: int) -> Page[UserSummary]: ...
     def update_user(self, actor: Principal, user_id: UUID, change: UserChange) -> UserSummary: ...
     def references(
@@ -99,3 +116,15 @@ class Administration:
     def archive_reference(self, actor: Principal, reference_id: UUID, expected_version: int):
         actor.require("reference.manage")
         return self._repository.archive_reference(actor, reference_id, expected_version)
+
+    def contracts(self, actor: Principal, category_id: UUID, limit: int, offset: int):
+        actor.require("reference.manage")
+        if actor.role != "admin":
+            raise AccessDenied()
+        return self._repository.contracts(category_id, limit, offset)
+
+    def publish(self, actor: Principal, category_id: UUID, terms: ContractTerms):
+        actor.require("reference.manage")
+        if actor.role != "admin":
+            raise AccessDenied()
+        return self._repository.publish(actor, category_id, terms)

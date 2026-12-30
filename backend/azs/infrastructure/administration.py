@@ -1,6 +1,7 @@
 from dataclasses import asdict
 from typing import cast
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
@@ -10,6 +11,8 @@ from sqlalchemy.orm import Session
 from azs.application.administration import (
     AdministrationConflict,
     AdministrationNotFound,
+    ContractTerms,
+    ContractView,
     ReferenceChange,
     ReferenceCreate,
     ReferenceSummary,
@@ -20,7 +23,15 @@ from azs.application.administration import (
 )
 from azs.application.organization import Page
 from azs.domain.access import AccessDenied, Principal
-from azs.infrastructure.models import AuditEvent, CrewMember, ReferenceValue, User, UserScope
+from azs.infrastructure.contracts import contract_query, describe
+from azs.infrastructure.models import (
+    AuditEvent,
+    ContractRule,
+    CrewMember,
+    ReferenceValue,
+    User,
+    UserScope,
+)
 
 
 def _user(row: User) -> UserSummary:
@@ -59,7 +70,8 @@ def _check_admin(session: Session, actor: Principal) -> None:
 
 
 class SqlAlchemyAdministrationRepository:
-    def __init__(self, engine: Engine) -> None:
+    def __init__(self, engine: Engine, zone: ZoneInfo | None = None) -> None:
+        self._zone = zone or ZoneInfo("UTC")
         self._engine = engine
 
     def users(self, actor: Principal, limit: int, offset: int) -> Page[UserSummary]:
@@ -181,3 +193,50 @@ class SqlAlchemyAdministrationRepository:
             after = _reference(row)
             _audit(session, actor, "reference.archive", "reference", before, after)
             return after
+
+    def contracts(self, category_id: UUID, limit: int, offset: int) -> Page[ContractView]:
+        with Session(self._engine) as session:
+            category = session.get(ReferenceValue, category_id)
+            if category is None or category.kind != "request_category":
+                raise AdministrationNotFound()
+            query = contract_query(category.code)
+            total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
+            rows = session.scalars(query.order_by(
+                ContractRule.effective_from.desc(), ContractRule.id
+            ).limit(limit).offset(offset))
+            return Page([describe(row) for row in rows], total)
+
+    def publish(self, actor: Principal, category_id: UUID, terms: ContractTerms) -> ContractView:
+        with Session(self._engine) as session, session.begin():
+            _check_admin(session, actor)
+            category = session.get(ReferenceValue, category_id, with_for_update=True)
+            if category is None or not category.active or category.kind != "request_category":
+                raise AdministrationNotFound()
+            today = session.scalar(select(func.clock_timestamp())).astimezone(self._zone).date()
+            if terms.effective_from < today:
+                raise AdministrationConflict()
+            prior = session.scalar(contract_query(category.code).order_by(
+                ContractRule.effective_from.desc()
+            ).limit(1).with_for_update(of=ContractRule))
+            before = None
+            if prior is not None:
+                describe(prior)
+                if (prior.effective_from >= terms.effective_from or
+                    (prior.effective_to and prior.effective_to > terms.effective_from)):
+                    raise AdministrationConflict()
+                if prior.effective_to is None:
+                    prior.effective_to = terms.effective_from
+                    prior.updated_by = actor.user_id
+                    before = {"previous_rule":str(prior.id), "effective_to":None}
+            rule = ContractRule(category_id=category_id, contract_version=terms.contract_version,
+                                duration_minutes=terms.duration_minutes,
+                                effective_from=terms.effective_from,calendar={"mode":"continuous"},
+                                condition={"start":"created_at","critical":terms.critical},
+                                created_by=actor.user_id,updated_by=actor.user_id)
+            session.add(rule)
+            session.flush()
+            session.add(AuditEvent(actor_id=actor.user_id, entity_type="contract_rule",
+                entity_id=rule.id, action="contract.publish", old_values=before,
+                new_values={**asdict(terms),"effective_from":terms.effective_from.isoformat(),
+                            "category_id":str(category_id),"calendar":"continuous","start":"created_at"}))
+            return describe(rule)

@@ -1,17 +1,29 @@
+from datetime import date
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, false, func, or_, select, true
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
-from azs.application.organization import CrewSummary, Page, ScopeFilter, StationSummary
+from azs.application.organization import (
+    Attention,
+    CrewSummary,
+    Page,
+    ScopeFilter,
+    StationCounts,
+    StationSummary,
+)
 from azs.domain.access import Principal
+from azs.domain.maintenance import marker_color, period
 from azs.infrastructure.models import (
     Crew,
     CrewMember,
     Department,
+    Maintenance,
     Management,
     Region,
+    Request,
     Station,
     StationAssignment,
     UserScope,
@@ -79,25 +91,71 @@ def station_query(principal: Principal, filters: ScopeFilter):
 
 
 class SqlAlchemyOrganizationRepository:
-    def __init__(self, engine: Engine) -> None:
+    def __init__(self, engine: Engine, zone: ZoneInfo | None = None) -> None:
         self._engine = engine
+        self._zone = zone or ZoneInfo("UTC")
+
+    def _summaries(self, session, principal, filters):
+        month = period(session.scalar(select(func.now())), self._zone)
+        previous = (month - date.resolution).replace(day=1)
+        def work(condition):
+            return select(Request.id).where(
+                Request.station_id == Station.id, Request.status.notin_(["closed", "cancelled"]),
+                condition,
+            ).correlate(Station).exists()
+
+        def cycle(key, condition):
+            return select(Maintenance.id).where(
+                Maintenance.station_id == Station.id, Maintenance.period_month == key, condition
+            ).correlate(Station).exists()
+
+        return station_query(principal, filters).add_columns(
+            Management.name.label("management_name"), Department.name.label("department_name"),
+            Crew.name.label("crew_name"),
+            work(true()).label("open"),
+            cycle(month, Maintenance.status == "pending").label("pending"),
+            cycle(previous, Maintenance.status != "completed").label("missed"),
+            cycle(month, Maintenance.status == "completed").label("completed"),
+            work(Request.critical).label("critical"),
+            work(Request.due_at < func.now()).label("late"),
+        )
+
+    @staticmethod
+    def _summary(row) -> StationSummary:
+        values = dict(row)
+        values.pop("pending")
+        values.pop("open")
+        flags = {key: values.pop(key) for key in ("missed", "completed", "critical", "late")}
+        return StationSummary(**values, marker_color=marker_color(**flags))
+
+    def overview(self, principal: Principal, filters: ScopeFilter) -> StationCounts:
+        with Session(self._engine) as session:
+            flags = self._summaries(session, principal, filters).subquery()
+            counts = select(*[
+                func.count().filter(flags.c[key]).label(key)
+                for key in StationCounts.__dataclass_fields__
+            ])
+            return StationCounts(**session.execute(counts).mappings().one())
 
     def stations(
         self, principal: Principal, filters: ScopeFilter, limit: int, offset: int,
+        attention: Attention | None = None,
     ) -> Page[StationSummary]:
-        query = station_query(principal, filters)
         with Session(self._engine) as session:
+            query = self._summaries(session, principal, filters)
+            if attention:
+                query = query.where(query.selected_columns[attention])
             total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
-            rows = session.execute(query.order_by(Station.number, Station.id).limit(limit)
+            rows = session.execute(query.order_by(Station.created_at.desc(), Station.id).limit(limit)
                                    .offset(offset)).mappings()
-            return Page([StationSummary(**row) for row in rows], total)
+            return Page([self._summary(row) for row in rows], total)
 
     def station(self, principal: Principal, station_id: UUID) -> StationSummary | None:
         with Session(self._engine) as session:
-            row = session.execute(station_query(principal, ScopeFilter()).where(
+            row = session.execute(self._summaries(session, principal, ScopeFilter()).where(
                 Station.id == station_id
             )).mappings().one_or_none()
-            return StationSummary(**row) if row is not None else None
+            return self._summary(row) if row is not None else None
 
     def crews(
         self, principal: Principal, filters: ScopeFilter, limit: int, offset: int,

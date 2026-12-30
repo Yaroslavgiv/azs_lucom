@@ -16,6 +16,8 @@ services:
     build: .
     environment:
       AZS_DATABASE_URL: ${AZS_DATABASE_URL:?Set a PostgreSQL connection URL}
+      AZS_BUSINESS_TIMEZONE: ${AZS_BUSINESS_TIMEZONE:-UTC}
+      AZS_MAINTENANCE_SCHEDULER: ${AZS_MAINTENANCE_SCHEDULER:-true}
       AZS_ENVIRONMENT: development
       AZS_DOCS_ENABLED: "true"
     ports:
