@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build the isolated backend client, without legacy Firebase code or seed assets.
+# Build the isolated backend client, without legacy seed assets.
 set -eu
 cd "$(dirname "$0")/.."
 root=$PWD
@@ -11,7 +11,7 @@ fi
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/lib/core/models" "$stage/lib/core/services" "$stage/lib/features"
-cp lib/backend_main.dart "$stage/lib/"
+cp lib/main.dart "$stage/lib/"
 cp lib/core/models/backend_*.dart "$stage/lib/core/models/"
 cp lib/core/services/backend_*.dart "$stage/lib/core/services/"
 cp -R lib/features/backend_auth "$stage/lib/features/"
@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 src = Path("pubspec.yaml").read_text()
-deps = ["flutter_riverpod", "http", "flutter_appauth", "url_launcher"]
+deps = ["flutter_riverpod", "http", "flutter_appauth", "url_launcher", "share_plus", "excel", "cupertino_icons"]
 lines = [re.search(rf"^  {dep}: (.+)$", src, re.M).group(0) for dep in deps]
 Path(sys.argv[1]).write_text(
     "name: azs_app\npublish_to: 'none'\nenvironment:\n  sdk: ^3.11.1\n"
@@ -38,7 +38,7 @@ tar -xzf keycloak-js-26.2.5.tgz -C web/vendor/keycloak --strip-components=2 pack
 test -s web/vendor/keycloak/keycloak.js
 node --check web/azs_identity.js
 flutter pub get
-flutter build web --target lib/backend_main.dart --release --no-web-resources-cdn \
+flutter build web --target lib/main.dart --release --no-web-resources-cdn \
   --pwa-strategy=none \
   --dart-define=AZS_OIDC_ISSUER=https://keycloak.azs.test:8443/realms/azs-local \
   --dart-define=AZS_API_URL=https://api.azs.test:8000

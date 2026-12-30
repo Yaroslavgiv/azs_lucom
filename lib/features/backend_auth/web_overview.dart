@@ -1,17 +1,23 @@
 import 'package:flutter/material.dart';
 
-/// Uses server-filtered totals. Work/SLA/maintenance metrics are not synthesized.
+import '../../core/models/backend_organization.dart';
+
+/// Each count is a number of stations across all pages in the selected scope.
 class WebOverview extends StatelessWidget {
   const WebOverview({
     super.key,
     required this.stationCount,
     required this.crewCount,
     required this.onStations,
+    this.counts,
+    this.onFilter,
   });
 
   final int stationCount;
   final int? crewCount;
   final VoidCallback onStations;
+  final Map<StationFilter, int>? counts;
+  final ValueChanged<StationFilter>? onFilter;
 
   @override
   Widget build(BuildContext context) => Wrap(
@@ -29,6 +35,13 @@ class WebOverview extends StatelessWidget {
           count: crewCount!,
           onTap: onStations,
         ),
+      if (counts != null && onFilter != null)
+        for (final item in counts!.entries)
+          _CountCard(
+            title: item.key.label,
+            count: item.value,
+            onTap: () => onFilter!(item.key),
+          ),
     ],
   );
 }

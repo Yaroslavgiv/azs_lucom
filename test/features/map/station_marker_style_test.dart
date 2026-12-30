@@ -3,13 +3,13 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('resolveStationMarkerStyle', () {
-    test('completed maintenance has priority over highlighting', () {
+    test('highlighting has priority over completed maintenance', () {
       final style = resolveStationMarkerStyle(
         maintenanceDone: true,
         highlighted: true,
       );
 
-      expect(style, StationMarkerStyle.completed);
+      expect(style, StationMarkerStyle.highlighted);
     });
 
     test('returns highlighted style for an unfinished priority station', () {

@@ -7,14 +7,17 @@ import 'package:http/http.dart' as http;
 
 import '../../core/services/backend_api.dart';
 import 'session.dart';
+import '../../core/services/backend_outbox.dart';
+import '../../core/services/backend_store_stub.dart'
+    if (dart.library.io) '../../core/services/backend_store_io.dart';
 import 'web_identity_stub.dart'
     if (dart.library.js_interop) 'web_identity.dart';
 import '../../core/models/backend_organization.dart';
 import 'organization_panel.dart';
 import 'station_editor.dart';
+import 'maintenance_view.dart';
 import 'administration_screen.dart';
 import 'web_overview.dart';
-import 'coordinate_map.dart';
 
 final backendSessionProvider = Provider<BackendSession>((ref) {
   const issuer = String.fromEnvironment('AZS_OIDC_ISSUER');
@@ -24,6 +27,7 @@ final backendSessionProvider = Provider<BackendSession>((ref) {
   final session = BackendSession(
     kIsWeb ? createWebIdentity(issuer) : AppAuthIdentitySession(issuer),
     BackendApi(baseUri: Uri.parse(apiUrl), client: client),
+    completions: completionStore('$issuer|$apiUrl'),
   );
   ref.onDispose(session.clear);
   return session;
@@ -84,6 +88,8 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
   String? _departmentId;
   int _crewOffset = 0;
   int _stationOffset = 0;
+  StationFilter? _attention;
+  Map<StationFilter, int>? _counts;
   String? _error;
   bool _busy = false;
   bool _showOverview = true;
@@ -118,17 +124,18 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
   void _checkExpiry() {
     if (!_busy &&
         _profile != null &&
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+      unawaited(ref.read(backendSessionProvider).retryCompletions());
+    }
+    if (!_busy &&
+        _profile != null &&
         ref.read(backendSessionProvider).expired) {
       ref.read(backendSessionProvider).clear();
       setState(() {
         _profile = null;
         _crews = null;
         _stations = null;
-        _crewId = null;
-        _managementId = null;
-        _departmentId = null;
-        _crewOffset = 0;
-        _stationOffset = 0;
+        _resetScope();
         _error = 'Сессия истекла. Войдите снова.';
       });
     }
@@ -159,32 +166,42 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
               crewId: _crewId,
               managementId: _managementId,
               departmentId: _departmentId,
+              attention: _attention,
               offset: _stationOffset,
+            )
+          : null;
+      final counts =
+          kIsWeb &&
+              _showOverview &&
+              profile?.role == 'manager' &&
+              profile!.permissions.containsAll({
+                'request.read',
+                'maintenance.read',
+                'organization.read',
+                'station.read',
+              })
+          ? await session.overview(
+              crewId: _crewId,
+              departmentId: _departmentId,
+              managementId: _managementId,
             )
           : null;
       if (mounted) {
         setState(() {
+          _counts = counts;
           _profile = profile;
           _crews = crews;
           _stations = stations;
           if (profile != null) _lastUpdated = DateTime.now();
           if (profile == null) {
-            _crewId = null;
-            _managementId = null;
-            _departmentId = null;
-            _crewOffset = 0;
-            _stationOffset = 0;
+            _resetScope();
           }
         });
       }
     } catch (_) {
       if (mounted) {
         ref.read(backendSessionProvider).clear();
-        _crewId = null;
-        _managementId = null;
-        _departmentId = null;
-        _crewOffset = 0;
-        _stationOffset = 0;
+        _resetScope();
         setState(
           () => _error = 'Не удалось подтвердить сессию. Войдите снова.',
         );
@@ -200,7 +217,7 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
   ]) async {
     if (_busy) return;
     final session = ref.read(backendSessionProvider);
-    await Navigator.of(context).push(
+    final saved = await Navigator.of(context).push(
       MaterialPageRoute<bool>(
         builder: (_) => StationEditor(
           session: session,
@@ -208,6 +225,45 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
           profile: profile,
           canManage: profile.permissions.contains('station.manage'),
           canAssign: profile.permissions.contains('assignment.manage'),
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (station == null && saved == true) {
+      // The server returns new stations first, possibly outside the old filters.
+      _resetScope();
+      _showOverview = false;
+    }
+    await _execute(session.refreshProfile);
+  }
+
+  void _changeView(bool overview, [StationFilter? filter]) {
+    _showOverview = overview;
+    _stationOffset = 0;
+    _attention = filter;
+    _execute(ref.read(backendSessionProvider).refreshProfile);
+  }
+
+  void _resetScope() {
+    _attention = null;
+    _counts = null;
+    _managementId = null;
+    _departmentId = null;
+    _crewId = null;
+    _crewOffset = 0;
+    _stationOffset = 0;
+  }
+
+  Future<void> _openMaintenance(BackendProfile profile) async {
+    final session = ref.read(backendSessionProvider);
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => MaintenanceView(
+          session: session,
+          profile: profile,
+          managementId: _managementId,
+          departmentId: _departmentId,
+          crewId: _crewId,
         ),
       ),
     );
@@ -255,6 +311,14 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
                   Text(role, style: Theme.of(context).textTheme.headlineSmall),
                   const SizedBox(height: 12),
                   const Text('Сервер подтвердил доступ к профилю.'),
+                  if (ref.read(backendSessionProvider).outbox case final queue?)
+                    _DeliverySummary(queue),
+                  if (profile.permissions.contains('maintenance.read'))
+                    OutlinedButton.icon(
+                      onPressed: () => _openMaintenance(profile),
+                      icon: const Icon(Icons.build_outlined),
+                      label: const Text('Журнал ТО'),
+                    ),
                   if (profile.permissions.contains('reference.read'))
                     OutlinedButton(
                       onPressed: () => _openAdministration(profile),
@@ -272,14 +336,15 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
                         ButtonSegment(value: false, label: Text('АЗС')),
                       ],
                       selected: {_showOverview},
-                      onSelectionChanged: (value) =>
-                          setState(() => _showOverview = value.first),
+                      onSelectionChanged: (value) => _changeView(value.first),
                     ),
                     if (_showOverview)
                       WebOverview(
                         stationCount: _stations!.total,
                         crewCount: _crews?.total,
-                        onStations: () => setState(() => _showOverview = false),
+                        onStations: () => _changeView(false),
+                        counts: _counts,
+                        onFilter: (filter) => _changeView(false, filter),
                       ),
                   ],
                   if (profile.permissions.contains('station.manage'))
@@ -302,12 +367,18 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
                       onSelectionChanged: (value) =>
                           setState(() => _showMap = value.first),
                     ),
-                    if (_showMap)
-                      CoordinateMap(
-                        stations: _stations!,
-                        onStation: (station) => _openStation(profile, station),
+                    if (_attention case final filter?)
+                      InputChip(
+                        label: Text(filter.label),
+                        onDeleted: () => _changeView(false),
                       ),
                     OrganizationPanel(
+                      showMap: _showMap,
+                      onRefresh: () => _execute(
+                        ref.read(backendSessionProvider).refreshProfile,
+                      ),
+                      managementId: _managementId,
+                      departmentId: _departmentId,
                       crews: _crews,
                       stations: _stations!,
                       crewId: _crewId,
@@ -340,11 +411,7 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
                         );
                       },
                       onReset: () {
-                        _managementId = null;
-                        _departmentId = null;
-                        _crewId = null;
-                        _crewOffset = 0;
-                        _stationOffset = 0;
+                        _resetScope();
                         _execute(
                           ref.read(backendSessionProvider).refreshProfile,
                         );
@@ -385,4 +452,26 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
       ),
     );
   }
+}
+
+class _DeliverySummary extends StatelessWidget {
+  const _DeliverySummary(this.queue);
+  final MaintenanceOutbox queue;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([queue.status, queue.storageError]),
+    builder: (context, _) {
+      if (queue.storageError.value) {
+        return const Text('Не удалось проверить очередь ТО на устройстве.');
+      }
+      final status = queue.status.value;
+      if (status.waiting == 0 && status.conflicts == 0) {
+        return const SizedBox.shrink();
+      }
+      return Text(
+        'Отметки ТО на устройстве · ожидают отправки: ${status.waiting} · требуют проверки: ${status.conflicts}. Обновите журнал ТО.',
+      );
+    },
+  );
 }

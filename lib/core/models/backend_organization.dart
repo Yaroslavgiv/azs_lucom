@@ -1,3 +1,5 @@
+enum StationMarkerColor { red, yellow, green }
+
 class StationSummary {
   const StationSummary(
     this.id,
@@ -8,6 +10,10 @@ class StationSummary {
     this.regionName,
     this.latitude,
     this.longitude,
+    this.markerColor,
+    this.managementName,
+    this.departmentName,
+    this.crewName,
   });
 
   factory StationSummary.fromJson(Map<String, dynamic> json) => StationSummary(
@@ -19,6 +25,15 @@ class StationSummary {
     regionName: json['region_name'] as String?,
     latitude: (json['latitude'] as num?)?.toDouble(),
     longitude: (json['longitude'] as num?)?.toDouble(),
+    markerColor: switch (json['marker_color']) {
+      'red' => StationMarkerColor.red,
+      'yellow' => StationMarkerColor.yellow,
+      'green' => StationMarkerColor.green,
+      _ => null,
+    },
+    managementName: json['management_name'] as String?,
+    departmentName: json['department_name'] as String?,
+    crewName: json['crew_name'] as String?,
   );
 
   final String id;
@@ -29,6 +44,13 @@ class StationSummary {
   final String? regionName;
   final double? latitude;
   final double? longitude;
+  final StationMarkerColor? markerColor;
+  final String? managementName;
+  final String? departmentName;
+  final String? crewName;
+
+  String get organization =>
+      [?managementName, ?departmentName, ?crewName].join(' / ');
 }
 
 class CrewSummary {
@@ -78,4 +100,16 @@ class ResultPage<T> {
 
   final List<T> items;
   final int total;
+}
+
+enum StationFilter {
+  open('АЗС с открытыми заявками'),
+  late('АЗС с просроченными заявками'),
+  critical('АЗС с критическими заявками'),
+  completed('ТО выполнено в этом месяце'),
+  pending('ТО ожидается в этом месяце'),
+  missed('ТО пропущено в прошлом месяце');
+
+  const StationFilter(this.label);
+  final String label;
 }

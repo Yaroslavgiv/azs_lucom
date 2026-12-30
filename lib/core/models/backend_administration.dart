@@ -45,3 +45,36 @@ class ReferenceEntry {
   final int version;
   final bool active;
 }
+
+class ContractTerms {
+  const ContractTerms(
+    this.version,
+    this.start,
+    this.minutes,
+    this.critical, {
+    this.end,
+  });
+
+  factory ContractTerms.fromJson(Map<String, dynamic> json) => ContractTerms(
+    json['contract_version'] as String,
+    json['effective_from'] as String,
+    json['duration_minutes'] as int,
+    json['critical'] as bool,
+    end: json['effective_to'] as String?,
+  );
+
+  final String version;
+  final String start;
+  final int minutes;
+  final bool critical;
+  final String? end;
+
+  Map<String, dynamic> toJson() => {
+    'contract_version': version,
+    'effective_from': start,
+    'duration_minutes': minutes,
+    'critical': critical,
+    'calendar': 'continuous',
+    'start': 'created_at',
+  };
+}

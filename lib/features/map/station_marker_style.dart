@@ -26,7 +26,7 @@ StationMarkerStyle resolveStationMarkerStyle({
   required bool maintenanceDone,
   required bool highlighted,
 }) {
-  if (maintenanceDone) return StationMarkerStyle.completed;
   if (highlighted) return StationMarkerStyle.highlighted;
+  if (maintenanceDone) return StationMarkerStyle.completed;
   return StationMarkerStyle.pending;
 }

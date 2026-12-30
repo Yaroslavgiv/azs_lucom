@@ -10,6 +10,7 @@ import '../../core/services/backend_route.dart';
 import 'assignment_editor.dart';
 import 'session.dart';
 import 'request_screen.dart';
+import 'maintenance_view.dart';
 
 class StationEditor extends StatefulWidget {
   const StationEditor({
@@ -330,6 +331,13 @@ class _StationEditorState extends State<StationEditor> {
                   children: [
                     _field(_number, 'Номер', 80),
                     _field(_name, 'Название', 200),
+                    if (!_creating &&
+                        widget.profile.permissions.contains('maintenance.read'))
+                      MaintenanceView(
+                        session: widget.session,
+                        profile: widget.profile,
+                        stationId: widget.station!.id,
+                      ),
                     _field(_address, 'Адрес', 500),
                     _field(_latitude, 'Широта', 32, coordinateBound: 90),
                     _field(_longitude, 'Долгота', 32, coordinateBound: 180),
