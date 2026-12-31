@@ -16,7 +16,9 @@ cp lib/core/models/backend_*.dart "$stage/lib/core/models/"
 cp lib/core/services/backend_*.dart "$stage/lib/core/services/"
 cp lib/core/services/export_service.dart "$stage/lib/core/services/"
 cp -R lib/features/backend_auth "$stage/lib/features/"
-cp -R web "$stage/web"
+mkdir -p "$stage/web"
+cp web/azs_identity.js web/favicon.png web/index.html web/manifest.json "$stage/web/"
+cp -R web/icons "$stage/web/"
 cp .metadata pubspec.lock "$stage/"
 python - "$stage/pubspec.yaml" <<'PY'
 import re
@@ -44,11 +46,27 @@ flutter build web --target lib/main.dart --release --no-web-resources-cdn \
   --dart-define=AZS_OIDC_ISSUER=https://keycloak.azs.test:8443/realms/azs-local \
   --dart-define=AZS_API_URL=https://api.azs.test:8000
 # Reject accidental bundling of the legacy production-derived payloads.
-for name in stations_yandex.json operational_data.json station_equipment.json; do
+for name in stations_yandex.json operational_data.json station_equipment.json sqflite_sw.js sqlite3.wasm; do
   if find build/web -name "$name" | grep -q .; then
-    echo "Legacy seed asset present in web build" >&2
+    echo "Legacy asset present in web build" >&2
     exit 1
   fi
 done
+# nginx runs as a different user, including when a developer builds with umask 077.
+# Adjust only public output inside the private build stage, never backend files.
+python - <<'PYTHON'
+from pathlib import Path
+
+root = Path("build/web")
+for name in ("index.html", "main.dart.js", "flutter_bootstrap.js", "azs_identity.js",
+             "vendor/keycloak/keycloak.js", "canvaskit/canvaskit.wasm"):
+    if not (root / name).is_file():
+        raise SystemExit(f"Missing web asset: {name}")
+paths = [root, *root.rglob("*")]
+if any(path.is_symlink() or not (path.is_dir() or path.is_file()) for path in paths):
+    raise SystemExit("Unexpected web build entry")
+for path in paths:
+    path.chmod(0o755 if path.is_dir() else 0o644)
+PYTHON
 mkdir -p "$root/build"
 mv build/web "$output"

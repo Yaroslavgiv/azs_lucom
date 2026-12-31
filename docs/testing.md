@@ -13,6 +13,26 @@ sh scripts/build_local_web.sh
 
 Команда APK проверяет компиляцию. Для запуска укажите HTTPS-адреса по [инструкции](../README.md). Для повторной web-сборки переместите прежний build/web-local.
 
+### Чтение web-клиента из nginx
+
+Выполните `(umask 077 && sh scripts/build_local_web.sh)` на Linux при отсутствии старого каталога. Сборка проверяет обязательные файлы, исключает старые служебные файлы SQLite и задаёт права только в выходном каталоге. При проверке статических файлов команда ниже не должна вывести ни одного пути.
+
+```sh
+find build/web-local \( -type d ! -perm 0755 \) -o \( -type f ! -perm 0644 \) -o -type l
+```
+
+На [локальном стенде](../backend/docs/web.md) после запуска nginx проверьте ответы HTTPS. В корне проекта выполните
+
+```sh
+set -e
+for asset in index.html flutter_bootstrap.js azs_identity.js vendor/keycloak/keycloak.js main.dart.js canvaskit/canvaskit.wasm; do
+  curl --fail --silent --show-error --cacert backend/.local-tls/ca.pem \
+    "https://web.azs.test:9443/$asset" | cmp - "build/web-local/$asset"
+done
+```
+
+После повторной сборки пересоздайте контейнер web, чтобы Docker смонтировал новый каталог. Ошибка 404 вместе с `Permission denied` в журнале nginx указывает на проблему чтения или прохода по пути. Не меняйте права на корень проекта, .env.local или каталог сертификатов.
+
 Для серверных тестов в изолированном окружении Python 3.12 задайте AZS_TEST_DATABASE_URL в формате postgresql+psycopg для пустой одноразовой PostgreSQL 17 с именем, оканчивающимся на _test. Тесты создают и удаляют схему и требуют btree_gist. Без этой переменной интеграционные проверки пропускаются.
 
 ```sh
