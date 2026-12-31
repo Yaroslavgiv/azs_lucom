@@ -63,7 +63,7 @@ def test_schema_and_roles(engine):
     with Session(engine) as session:
         assert set(session.scalars(select(Role.code))) == {"specialist", "manager", "admin"}
         assert session.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-            "0008_maintenance"
+            "0009_equipment"
         )
 
 
@@ -190,9 +190,12 @@ def test_frozen_schema_matches_orm():
             assert "'assignment_exception'" in ddl
             ddl = ddl.replace(",'assignment_exception'", "")
         assert ddl == str(CreateTable(frozen).compile(dialect=pg))
-        assert {str(CreateIndex(index).compile(dialect=pg)) for index in table.indexes} == {
-            str(CreateIndex(index).compile(dialect=pg)) for index in frozen.indexes
-        }
+        expected = {str(CreateIndex(index).compile(dialect=pg)) for index in frozen.indexes}
+        if name == "equipment_history":
+            expected.add(
+                "CREATE INDEX ix_equipment_station_time ON equipment_history (station_id, occurred_at)"
+            )
+        assert {str(CreateIndex(index).compile(dialect=pg)) for index in table.indexes} == expected
 
 
 def test_database_role_scope_and_revocation(engine):
@@ -217,7 +220,7 @@ def test_database_role_scope_and_revocation(engine):
         assert repository.find(VerifiedIdentity("wrong", subject)) is None
         principal = repository.find(VerifiedIdentity(issuer, subject))
         assert principal.role == "manager"
-        assert principal.permissions == frozenset({"profile.read", "organization.read", "station.read", "assignment.manage", "reference.read", "station.manage", "request.read", "request.create", "request.act", "maintenance.read"})
+        assert principal.permissions == frozenset({"profile.read", "organization.read", "station.read", "assignment.manage", "reference.read", "station.manage", "request.read", "request.create", "request.act", "maintenance.read", "equipment.read"})
         assert principal.management_ids == frozenset({management_id})
         with Session(engine) as session:
             user = session.get(User, user_id)
@@ -1012,3 +1015,165 @@ def test_local_demo_requires_approved_roles_and_is_not_reapplied(engine):
             select(StationAssignment).where(StationAssignment.station_id == station.id)
         )
         assert session.get(User, assigned.specialist_id).identity_subject == str(tech)
+
+
+def test_equipment_register_scope_versions_and_history(engine, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from azs import demo
+    from azs.application.access import Authenticate, VerifiedIdentity
+    from azs.application.equipment import RegisterEquipment
+    from azs.infrastructure.access import SqlAlchemyPrincipalRepository
+    from azs.infrastructure.equipment import SqlEquipmentRepository
+    from azs.infrastructure.models import AuditEvent, CrewMember, Request
+    from azs.presentation.access import principal_dependency
+    from azs.presentation.equipment import equipment_router
+
+    issuer = "https://id.test"
+    roles = {"head": "manager", "tech": "specialist", "other": "specialist", "admin": "admin"}
+    subjects = {key: uuid4() for key in roles}
+
+    class Verifier:
+        def verify(self, token):
+            return VerifiedIdentity(issuer, str(subjects[token]), "2")
+
+    def headers(token):
+        return {"Authorization": f"Bearer {token}"}
+
+    monkeypatch.setattr(demo, "CODE", uuid4().hex)
+    with Session(engine) as db, db.begin():
+        for key, role in roles.items():
+            db.add(
+                User(
+                    identity_subject=str(subjects[key]),
+                    role_code=role,
+                    display_name=key,
+                    status="approved",
+                )
+            )
+    demo.populate(engine, subjects["head"], subjects["tech"])
+    with Session(engine) as db, db.begin():
+        station = db.scalar(select(Station).where(Station.number == demo.CODE))
+        assignment = db.scalar(
+            select(StationAssignment).where(StationAssignment.station_id == station.id)
+        )
+        tech = assignment.specialist_id
+        categories = dict(
+            db.execute(
+                select(ReferenceValue.kind, ReferenceValue.id).where(
+                    ReferenceValue.code == demo.CODE
+                )
+            ).all()
+        )
+        foreign = Station(
+            number=uuid4().hex, name="Другая", address="Тест", region_id=station.region_id
+        )
+        db.add(foreign)
+        db.flush()
+        different = StationAssignment(
+            station_id=foreign.id,
+            crew_id=assignment.crew_id,
+            specialist_id=tech,
+            starts_at=datetime.now(UTC),
+        )
+        db.add(different)
+        db.flush()
+
+        def linked(work):
+            values = {"station_id": work.station_id, "assignment_id": work.id, "assignee_id": tech}
+            request = Request(
+                **values, category_id=categories["request_category"], description="Test"
+            )
+            cycle = Maintenance(
+                **values,
+                period_month=date(2030, 1, 1),
+                status="completed",
+                completed_at=datetime.now(UTC),
+                completed_by=tech,
+            )
+            db.add_all([request, cycle])
+            db.flush()
+            return {"request_id": str(request.id), "maintenance_id": str(cycle.id)}
+
+        links, wrong = linked(assignment), linked(different)
+        pending = Maintenance(
+            station_id=station.id,
+            period_month=date(2030, 2, 1),
+            assignment_id=assignment.id,
+            assignee_id=tech,
+        )
+        db.add(pending)
+        db.flush()
+        pending_id = str(pending.id)
+        path = f"/api/v1/stations/{station.id}/equipment"
+        other_path = f"/api/v1/stations/{foreign.id}/equipment"
+
+    app = FastAPI()
+    auth = Authenticate(Verifier(), SqlAlchemyPrincipalRepository(engine, issuer))
+    app.include_router(
+        equipment_router(
+            RegisterEquipment(SqlEquipmentRepository(engine)), principal_dependency(auth)
+        )
+    )
+    fields = {"category_id": str(categories["equipment"]), "model": "Test", "quantity": 1}
+    item = str(uuid4())
+    create = dict(fields, id=item)
+    edit = dict(fields, quantity=2, serial_number="N-123", expected_version=1)
+    actor, head = headers("tech"), headers("head")
+    with TestClient(app) as client:
+        assert client.get(path).status_code == 401
+        assert client.get(path, headers=headers("admin")).status_code == 403
+        assert client.get(path, headers=headers("other")).status_code == 404
+        assert client.post(path, headers=head, json=create).status_code == 403
+        for invalid in [{"quantity": 0}, {"role": "manager"}, {"model": "  "}, {"quantity": True}]:
+            assert client.post(path, headers=actor, json=create | invalid).status_code == 422
+        invalid = dict(create, category_id=str(categories["request_category"]))
+        assert client.post(path, headers=actor, json=invalid).status_code == 409
+        saved = client.post(path, headers=actor, json=create)
+        assert saved.status_code == 201
+        assert saved.json()["serial_number"] is None and saved.json()["version"] == 1
+        assert client.post(path, headers=actor, json=create).json() == saved.json()
+        assert client.post(path, headers=actor, json=dict(create, model="Y")).status_code == 409
+        assert client.get(path, headers=head).json() == {"items": [saved.json()], "total": 1}
+        assert client.get(path + "?offset=1", headers=head).json() == {"items": [], "total": 1}
+
+        card = f"{path}/{item}"
+        assert client.patch(f"{other_path}/{item}", headers=actor, json=edit).status_code == 404
+        revised = client.patch(card, headers=actor, json=edit).json()
+        assert revised["version"] == 2 and revised["updated_by"] == str(tech)
+        assert client.patch(card, headers=actor, json=edit).json() == revised
+        assert client.patch(card, headers=actor, json=dict(edit, quantity=3)).status_code == 409
+        events = card + "/events"
+        event = {"id": str(uuid4()), "event_type": "fault", "note": "Сбой"}
+        for link in [{"maintenance_id": pending_id}, *[{k: v} for k, v in wrong.items()]]:
+            assert client.post(events, headers=actor, json=event | link).status_code == 404
+        for kind in ("maintenance", "fault", "replacement"):
+            payload = dict(event, id=str(uuid4()), event_type=kind, **links)
+            entry = client.post(events, headers=actor, json=payload)
+            assert entry.status_code == 201
+            assert client.post(events, headers=actor, json=payload).json() == entry.json()
+            assert (
+                client.post(events, headers=actor, json=dict(payload, note="X")).status_code == 409
+            )
+        history = client.get(path + "/history", headers=head).json()
+        assert history["total"] == 5
+        assert client.get(f"{path}/history?equipment_id={item}", headers=actor).json() == history
+        assert (
+            client.get(f"{other_path}/history?equipment_id={item}", headers=actor).status_code
+            == 404
+        )
+        rows = history["items"]
+        assert all(r["actor_name"] == "tech" and r["occurred_at"] for r in rows)
+        assert rows[0]["request_id"] == links["request_id"]
+        assert rows[0]["maintenance_id"] == links["maintenance_id"]
+        assert rows[-2]["details"]["before"]["quantity"] == 1
+        assert rows[-2]["details"]["after"]["quantity"] == 2
+        with Session(engine) as db, db.begin():
+            assert (
+                len(db.scalars(select(AuditEvent).where(AuditEvent.entity_id == UUID(item))).all())
+                == 5
+            )
+            db.scalar(select(CrewMember).where(CrewMember.user_id == tech)).active = False
+        assert client.get(path + "/history", headers=actor).status_code == 404
+        assert client.post(events, headers=actor, json=payload).status_code == 404

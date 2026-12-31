@@ -10,6 +10,7 @@ import '../../core/models/backend_administration.dart';
 import '../../core/models/backend_station.dart';
 import '../../core/models/backend_request.dart';
 import '../../core/models/backend_maintenance.dart';
+import '../../core/models/backend_equipment.dart';
 
 abstract interface class IdentitySession {
   Future<TokenResponse> signIn({required bool mfa});
@@ -276,6 +277,59 @@ class BackendSession {
   Future<void> archiveStation(StationCardData card) =>
       _authorized((token) => _api.archiveStation(token, card));
 
+  Future<ResultPage<EquipmentRecord>> fetchEquipment(
+    String stationId,
+    int offset,
+  ) => _authorized(
+    (token) => _api.fetchEquipment(token, stationId, offset),
+    allowRetry: true,
+  );
+
+  Future<ResultPage<ReferenceEntry>> fetchEquipmentCategories(int offset) =>
+      _authorized(
+        (token) => _api.fetchEquipmentCategories(token, offset),
+        allowRetry: true,
+      );
+
+  Future<EquipmentRecord> saveEquipment(
+    String stationId,
+    String id,
+    EquipmentFields fields, {
+    int? expectedVersion,
+  }) => _authorized(
+    (token) => _api.saveEquipment(
+      token,
+      stationId,
+      id,
+      fields,
+      expectedVersion: expectedVersion,
+    ),
+    allowRetry: true,
+  );
+
+  Future<ResultPage<EquipmentEvent>> fetchEquipmentHistory(
+    String stationId,
+    int offset, {
+    String? equipmentId,
+  }) => _authorized(
+    (token) => _api.fetchEquipmentHistory(
+      token,
+      stationId,
+      offset,
+      equipmentId: equipmentId,
+    ),
+    allowRetry: true,
+  );
+
+  Future<EquipmentEvent> addEquipmentEvent(
+    String stationId,
+    String equipmentId,
+    EquipmentEventInput input,
+  ) => _authorized(
+    (token) => _api.addEquipmentEvent(token, stationId, equipmentId, input),
+    allowRetry: true,
+  );
+
   Future<MaintenancePage> fetchMaintenance(MaintenanceQuery query) async {
     final page = await _authorized(
       (token) => _api.fetchMaintenance(token, query),
@@ -305,7 +359,7 @@ class BackendSession {
       if (_queue != queue) throw const BackendApiException(401);
       return _authorized(
         (token) => _api.sendCompletion(token, id, version),
-        queued: true,
+        allowRetry: true,
       );
     });
   }
@@ -370,7 +424,7 @@ class BackendSession {
 
   Future<T> _authorized<T>(
     Future<T> Function(String) request, {
-    bool queued = false,
+    bool allowRetry = false,
   }) async {
     final tokens = _tokens;
     if (tokens == null || expired) {
@@ -393,12 +447,12 @@ class BackendSession {
     } on BackendApiException catch (error) {
       if (error.statusCode != 409 &&
           error.statusCode != 422 &&
-          (!queued || {401, 403}.contains(error.statusCode))) {
+          (!allowRetry || {401, 403}.contains(error.statusCode))) {
         clear();
       }
       rethrow;
     } catch (error) {
-      if (!queued ||
+      if (!allowRetry ||
           (error is! TimeoutException && error is! http.ClientException)) {
         clear();
       }

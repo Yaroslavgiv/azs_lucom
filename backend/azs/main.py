@@ -13,6 +13,7 @@ from starlette.middleware.cors import CORSMiddleware
 from azs.application.access import Authenticate
 from azs.application.administration import Administration
 from azs.application.assignments import ManageAssignments
+from azs.application.equipment import RegisterEquipment
 from azs.application.health import CheckReadiness, DatabaseProbe
 from azs.application.maintenance import ManageMaintenance
 from azs.application.organization import ReadOrganization
@@ -23,6 +24,7 @@ from azs.infrastructure.administration import SqlAlchemyAdministrationRepository
 from azs.infrastructure.assignments import SqlAlchemyAssignmentRepository
 from azs.infrastructure.config import Settings
 from azs.infrastructure.database import SqlAlchemyDatabaseProbe, build_engine
+from azs.infrastructure.equipment import SqlEquipmentRepository
 from azs.infrastructure.maintenance import SqlAlchemyMaintenanceRepository
 from azs.infrastructure.oidc import OidcVerifier
 from azs.infrastructure.organization import SqlAlchemyOrganizationRepository
@@ -32,6 +34,7 @@ from azs.presentation.access import access_router, principal_dependency
 from azs.presentation.administration import administration_router
 from azs.presentation.api import health_router, install_error_handlers
 from azs.presentation.assignments import assignment_router
+from azs.presentation.equipment import equipment_router
 from azs.presentation.maintenance import maintenance_router
 from azs.presentation.organization import organization_router
 from azs.presentation.requests import request_router
@@ -142,6 +145,9 @@ def create_app(settings: Settings | None = None, probe: DatabaseProbe | None = N
     current_principal = principal_dependency(authenticate)
     app.include_router(access_router(current_principal))
     if engine is not None:
+        app.include_router(equipment_router(
+            RegisterEquipment(SqlEquipmentRepository(engine)), current_principal
+        ))
         app.include_router(maintenance_router(ManageMaintenance(maintenance), current_principal))
         app.include_router(organization_router(
             ReadOrganization(SqlAlchemyOrganizationRepository(engine, zone)), current_principal

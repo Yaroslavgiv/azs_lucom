@@ -8,6 +8,7 @@ import '../models/backend_administration.dart';
 import '../models/backend_station.dart';
 import '../models/backend_request.dart';
 import '../models/backend_maintenance.dart';
+import '../models/backend_equipment.dart';
 
 class BackendApiException implements Exception {
   const BackendApiException(this.statusCode, {this.mfaRequired = false});
@@ -337,6 +338,84 @@ class BackendApi {
       body: {'expected_version': card.version},
     );
   }
+
+  String _equipmentPath(String stationId) =>
+      '${_stationPath(stationId)}/equipment';
+
+  Future<ResultPage<EquipmentRecord>> fetchEquipment(
+    String token,
+    String stationId,
+    int offset,
+  ) async => ResultPage.fromJson(
+    await _get(
+      _equipmentPath(stationId),
+      token,
+      query: {'offset': '$offset', 'limit': '50'},
+    ),
+    EquipmentRecord.fromJson,
+  );
+
+  Future<ResultPage<ReferenceEntry>> fetchEquipmentCategories(
+    String token,
+    int offset,
+  ) async => ResultPage.fromJson(
+    await _get(
+      '/api/v1/references',
+      token,
+      query: {'kind': 'equipment', 'offset': '$offset', 'limit': '50'},
+    ),
+    ReferenceEntry.fromJson,
+  );
+
+  Future<EquipmentRecord> saveEquipment(
+    String token,
+    String stationId,
+    String id,
+    EquipmentFields fields, {
+    int? expectedVersion,
+  }) async {
+    final path = _equipmentPath(stationId);
+    final create = expectedVersion == null;
+    final result = await _request(
+      create ? 'POST' : 'PATCH',
+      create ? path : '$path/${Uri.encodeComponent(id)}',
+      token,
+      body: {
+        ...fields.toJson(),
+        if (create) 'id': id else 'expected_version': expectedVersion,
+      },
+    );
+    return EquipmentRecord.fromJson(result as Map<String, dynamic>);
+  }
+
+  Future<ResultPage<EquipmentEvent>> fetchEquipmentHistory(
+    String token,
+    String stationId,
+    int offset, {
+    String? equipmentId,
+  }) async => ResultPage.fromJson(
+    await _get(
+      '${_equipmentPath(stationId)}/history',
+      token,
+      query: {'offset': '$offset', 'limit': '50', 'equipment_id': ?equipmentId},
+    ),
+    EquipmentEvent.fromJson,
+  );
+
+  Future<EquipmentEvent> addEquipmentEvent(
+    String token,
+    String stationId,
+    String equipmentId,
+    EquipmentEventInput input,
+  ) async => EquipmentEvent.fromJson(
+    await _request(
+          'POST',
+          '${_equipmentPath(stationId)}/${Uri.encodeComponent(equipmentId)}/events',
+          token,
+          body: input.toJson(),
+        )
+        as Map<String, dynamic>,
+  );
 
   Future<MaintenancePage> fetchMaintenance(
     String token,

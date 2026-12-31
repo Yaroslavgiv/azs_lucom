@@ -167,7 +167,11 @@ class _AdministrationScreenState extends State<AdministrationScreen> {
                 if (entry == null) ...[
                   TextFormField(
                     controller: kind,
-                    decoration: const InputDecoration(labelText: 'Тип (код)'),
+                    decoration: const InputDecoration(
+                      labelText: 'Тип (код)',
+                      helperText: 'Для оборудования укажите equipment',
+                      helperMaxLines: 2,
+                    ),
                     validator: requiredValue,
                   ),
                   TextFormField(

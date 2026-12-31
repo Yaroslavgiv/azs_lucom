@@ -11,6 +11,7 @@ import 'assignment_editor.dart';
 import 'session.dart';
 import 'request_screen.dart';
 import 'maintenance_view.dart';
+import 'equipment_screen.dart';
 
 class StationEditor extends StatefulWidget {
   const StationEditor({
@@ -426,6 +427,25 @@ class _StationEditorState extends State<StationEditor> {
                       FilledButton(
                         onPressed: _busy ? null : _save,
                         child: const Text('Сохранить'),
+                      ),
+                    if (!_creating &&
+                        widget.profile.permissions.contains('equipment.read'))
+                      OutlinedButton.icon(
+                        onPressed: _busy
+                            ? null
+                            : () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => EquipmentScreen(
+                                    session: widget.session,
+                                    station: widget.station!,
+                                    profile: widget.profile,
+                                  ),
+                                ),
+                              ),
+                        icon: const Icon(
+                          Icons.precision_manufacturing_outlined,
+                        ),
+                        label: const Text('Оборудование'),
                       ),
                     if (!_creating &&
                         widget.profile.permissions.contains('request.read'))
