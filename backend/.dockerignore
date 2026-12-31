@@ -7,3 +7,5 @@ __pycache__
 tests
 
 .local-tls/
+**/*.dump
+**/manifest.json
