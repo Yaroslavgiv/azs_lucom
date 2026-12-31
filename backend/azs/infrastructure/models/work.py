@@ -170,4 +170,5 @@ class EquipmentHistory(Identity, Base):
             "event_type IN ('maintenance','fault','replacement','change')", name="event_type"
         ),
         Index("ix_equipment_history_time", "equipment_id", "occurred_at"),
+        Index("ix_equipment_station_time", "station_id", "occurred_at"),
     )
