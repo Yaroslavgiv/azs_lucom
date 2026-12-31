@@ -1303,3 +1303,44 @@ def test_manager_reports_respect_scope_filters_and_local_month(engine, monkeypat
             )
             db.delete(db.scalar(select(UserScope).where(UserScope.user_id == user.id)))
         assert get().json()["total"] == get("equipment").json()["total"] == 0
+
+
+def test_restore_on_separate_local_cluster(engine, monkeypatch, tmp_path):
+    """Opt in with a clean azs_ci_restore_test database on a second PostgreSQL port."""
+    from sqlalchemy.engine import make_url
+
+    from azs import backup, demo
+
+    port = os.getenv("AZS_RESTORE_TEST_PORT")
+    if not port:
+        pytest.skip("Set AZS_RESTORE_TEST_PORT to run a restore drill on a second cluster")
+    source = make_url(os.environ["AZS_TEST_DATABASE_URL"])
+    if source.host != "127.0.0.1" or not port.isdecimal() or int(port) == (source.port or 5432):
+        pytest.fail("Two isolated loopback clusters on different ports required")
+    manager, tech = uuid4(), uuid4()
+    monkeypatch.setattr(demo, "CODE", uuid4().hex)
+    with Session(engine) as db, db.begin():
+        for key, role in [(manager, "manager"), (tech, "specialist")]:
+            db.add(
+                User(
+                    identity_subject=str(key),
+                    role_code=role,
+                    status="approved",
+                    display_name="Drill",
+                )
+            )
+    demo.populate(engine, manager, tech)
+    monkeypatch.setenv("PGHOST", "127.0.0.1")
+    monkeypatch.setenv("PGUSER", source.username)
+    monkeypatch.setenv("PGPORT", str(source.port or 5432))
+    monkeypatch.setenv("PGDATABASE", source.database)
+    if source.password:
+        monkeypatch.setenv("PGPASSWORD", source.password)
+    folder = tmp_path / "recovery"
+    expected = backup.create(folder)
+    assert expected["state"]["tables"]["station_assignments"]["rows"] > 0
+    monkeypatch.setenv("PGDATABASE", "azs_ci_restore_test")
+    monkeypatch.setenv("PGPORT", port)
+    assert backup.restore_test(folder) == expected
+    with pytest.raises(backup.BackupError, match="empty"):
+        backup.restore_test(folder)

@@ -10,3 +10,7 @@ build/
 dist/
 
 .local-tls/
+
+# Local logical backups
+*.dump
+manifest.json
