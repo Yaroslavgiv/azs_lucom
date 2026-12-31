@@ -1177,3 +1177,129 @@ def test_equipment_register_scope_versions_and_history(engine, monkeypatch):
             db.scalar(select(CrewMember).where(CrewMember.user_id == tech)).active = False
         assert client.get(path + "/history", headers=actor).status_code == 404
         assert client.post(events, headers=actor, json=payload).status_code == 404
+
+
+def test_manager_reports_respect_scope_filters_and_local_month(engine, monkeypatch):
+    from zoneinfo import ZoneInfo
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from azs import demo
+    from azs.application.access import Authenticate, VerifiedIdentity
+    from azs.application.reports import ReadReports
+    from azs.infrastructure.access import SqlAlchemyPrincipalRepository
+    from azs.infrastructure.models import Request
+    from azs.infrastructure.reports import SqlReportRepository
+    from azs.presentation.access import principal_dependency
+    from azs.presentation.reports import report_router
+
+    issuer = "https://id.test"
+    identities = {name: uuid4() for name in ("manager", "specialist", "admin", "outside", "second")}
+    with Session(engine) as db, db.begin():
+        for key, subject in identities.items():
+            db.add(
+                User(
+                    identity_subject=str(subject),
+                    role_code={"outside": "manager", "second": "specialist"}.get(key, key),
+                    display_name=key,
+                    status="approved",
+                )
+            )
+
+    def seed(manager, specialist):
+        code = uuid4().hex
+        monkeypatch.setattr(demo, "CODE", code)
+        demo.populate(engine, identities[manager], identities[specialist])
+        with Session(engine) as db, db.begin():
+            station = db.scalar(select(Station).where(Station.number == code))
+            assignment = db.scalar(
+                select(StationAssignment).where(StationAssignment.station_id == station.id)
+            )
+            categories = dict(
+                db.execute(
+                    select(ReferenceValue.kind, ReferenceValue.id).where(
+                        ReferenceValue.code == code
+                    )
+                ).all()
+            )
+            pump = Equipment(
+                station_id=station.id,
+                category_id=categories["equipment"],
+                model="Model",
+                quantity=2,
+            )
+            db.add(pump)
+            for hour in (20, 21):
+                row = Request(
+                    station_id=station.id,
+                    assignment_id=assignment.id,
+                    assignee_id=assignment.specialist_id,
+                    description=str(hour),
+                    category_id=categories["request_category"],
+                    created_at=datetime(2030, 1, 31, hour, 0, tzinfo=UTC),
+                )
+                db.add(row)
+            db.flush()
+            return (
+                {
+                    "region_id": str(station.region_id),
+                    "crew_id": str(assignment.crew_id),
+                    "assignee_id": str(assignment.specialist_id),
+                },
+                str(pump.id),
+                str(row.id),
+            )
+
+    own, equipment_id, request_id = seed("manager", "specialist")
+    outside, _, _ = seed("outside", "second")
+
+    class Verifier:
+        def verify(self, token):
+            return VerifiedIdentity(issuer, str(identities[token]), "2")
+
+    app = FastAPI()
+    auth = Authenticate(Verifier(), SqlAlchemyPrincipalRepository(engine, issuer))
+    app.include_router(
+        report_router(
+            ReadReports(SqlReportRepository(engine, ZoneInfo("Europe/Moscow"))),
+            principal_dependency(auth),
+        )
+    )
+    with TestClient(app) as client:
+
+        def get(kind="requests", token="manager", **params):
+            return client.get(
+                f"/api/v1/reports/{kind}",
+                headers={"Authorization": f"Bearer {token}"},
+                params=params,
+            )
+
+        for kind in ("equipment", "requests"):
+            assert client.get(f"/api/v1/reports/{kind}").status_code == 401
+            for role in ("admin", "specialist"):
+                assert get(kind, role).status_code == 403
+            assert get(kind, role="admin").status_code == 422
+            for key in ("region_id", "crew_id"):
+                assert get(kind, **{key: outside[key]}).json()["total"] == 0
+            assert get(kind, department_id=str(uuid4())).json()["total"] == 0
+            assert get(kind, month="2030-01-02").status_code == 422
+            assert get(kind, limit=51).status_code == 422
+        assert get("equipment", status="new").status_code == 422
+        page = get("equipment").json()
+        assert page["total"] == 1 and page["items"][0]["id"] == equipment_id
+        assert page["items"][0]["quantity"] == 2
+        assert get(assignee_id=outside["assignee_id"]).json()["total"] == 0
+        assert get(status="closed").json()["total"] == 0
+        assert get(limit=1, offset=1).json()["items"][0]["description"] == "20"
+        page = get(**own, status="new", month="2030-02-01").json()
+        assert page["total"] == 1 and page["items"][0]["id"] == request_id
+        assert page["items"][0]["assignee_name"] == "specialist"
+        assert page["checked_at"] and page["timezone"] == "Europe/Moscow"
+        assert get().json()["total"] == 2
+        with Session(engine) as db, db.begin():
+            user = db.scalar(
+                select(User).where(User.identity_subject == str(identities["manager"]))
+            )
+            db.delete(db.scalar(select(UserScope).where(UserScope.user_id == user.id)))
+        assert get().json()["total"] == get("equipment").json()["total"] == 0

@@ -7,6 +7,7 @@ FastAPI, SQLAlchemy, PostgreSQL, Alembic и Keycloak. Сервис не треб
 | Обзор, ТО, SLA, фильтры, демонстрация | [Проверка операций](docs/operations.md) |
 | Реестр и доступ | [Организация](docs/organization.md), [АЗС](docs/stations.md), [закрепления](docs/assignments.md) |
 | Пользователи и роли | [Администрирование](docs/administration.md) |
+| Отчёты | [Заявки и оборудование, фильтры и XLSX](docs/reports.md) |
 | Оборудование | [Карточки и история](docs/equipment.md) |
 | Заявки | [Команды и переходы](docs/requests.md) |
 | PostgreSQL | [Модель и миграции](docs/database.md) |

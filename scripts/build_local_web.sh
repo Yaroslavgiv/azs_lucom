@@ -14,6 +14,7 @@ mkdir -p "$stage/lib/core/models" "$stage/lib/core/services" "$stage/lib/feature
 cp lib/main.dart "$stage/lib/"
 cp lib/core/models/backend_*.dart "$stage/lib/core/models/"
 cp lib/core/services/backend_*.dart "$stage/lib/core/services/"
+cp lib/core/services/export_service.dart "$stage/lib/core/services/"
 cp -R lib/features/backend_auth "$stage/lib/features/"
 cp -R web "$stage/web"
 cp .metadata pubspec.lock "$stage/"

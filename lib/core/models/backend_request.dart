@@ -1,3 +1,13 @@
+const requestStatuses = {
+  'new': 'Новая',
+  'in_progress': 'В работе',
+  'review': 'На проверке',
+  'returned': 'Возвращена',
+  'closed': 'Закрыта',
+  'cancelled': 'Отменена',
+  'assignment_exception': 'Нет ответственного специалиста',
+};
+
 class RequestData {
   const RequestData(
     this.id,
@@ -47,16 +57,7 @@ class RequestData {
     ].join(' · ');
   }
 
-  String get statusLabel => switch (status) {
-    'new' => 'Новая',
-    'in_progress' => 'В работе',
-    'review' => 'На проверке',
-    'returned' => 'Возвращена',
-    'closed' => 'Закрыта',
-    'cancelled' => 'Отменена',
-    'assignment_exception' => 'Нет ответственного специалиста',
-    _ => 'Неизвестный статус',
-  };
+  String get statusLabel => requestStatuses[status] ?? 'Неизвестный статус';
 }
 
 class RequestDetailData {

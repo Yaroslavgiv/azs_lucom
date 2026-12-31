@@ -9,6 +9,7 @@ import '../models/backend_station.dart';
 import '../models/backend_request.dart';
 import '../models/backend_maintenance.dart';
 import '../models/backend_equipment.dart';
+import '../models/backend_report.dart';
 
 class BackendApiException implements Exception {
   const BackendApiException(this.statusCode, {this.mfaRequired = false});
@@ -52,6 +53,16 @@ class BackendApi {
 
   final Uri _baseUri;
   final http.Client _client;
+
+  Future<ReportPage> fetchReport(String token, ReportQuery query) async =>
+      ReportPage.fromJson(
+        query,
+        await _get(
+          '/api/v1/reports/${query.kind.name}',
+          token,
+          query: query.params(),
+        ),
+      );
 
   Future<BackendProfile> fetchProfile(String accessToken) async =>
       BackendProfile.fromJson(await _get('/api/v1/me', accessToken));

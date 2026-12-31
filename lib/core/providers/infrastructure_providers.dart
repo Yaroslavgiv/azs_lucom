@@ -7,7 +7,7 @@ import '../repositories/maintenance_repository.dart';
 import '../repositories/request_repository.dart';
 import '../repositories/station_info_repository.dart';
 import '../repositories/station_repository.dart';
-import '../services/export_service.dart';
+import '../services/legacy_export_service.dart';
 import '../services/geocoder_service.dart';
 import '../services/local_change_journal.dart';
 
@@ -74,8 +74,8 @@ final geocoderServiceProvider = FutureProvider<GeocoderService>((ref) async {
   return GeocoderService(stationRepository);
 });
 
-final exportServiceProvider = FutureProvider<ExportService>((ref) async {
+final exportServiceProvider = FutureProvider<LegacyExportService>((ref) async {
   final database = await ref.watch(databaseProvider.future);
   final journal = await ref.watch(journalProvider.future);
-  return ExportService(database, sync: journal);
+  return LegacyExportService(database, sync: journal);
 });

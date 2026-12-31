@@ -17,6 +17,7 @@ from azs.application.equipment import RegisterEquipment
 from azs.application.health import CheckReadiness, DatabaseProbe
 from azs.application.maintenance import ManageMaintenance
 from azs.application.organization import ReadOrganization
+from azs.application.reports import ReadReports
 from azs.application.requests import ManageRequests
 from azs.application.stations import ManageStations
 from azs.infrastructure.access import SqlAlchemyPrincipalRepository
@@ -28,6 +29,7 @@ from azs.infrastructure.equipment import SqlEquipmentRepository
 from azs.infrastructure.maintenance import SqlAlchemyMaintenanceRepository
 from azs.infrastructure.oidc import OidcVerifier
 from azs.infrastructure.organization import SqlAlchemyOrganizationRepository
+from azs.infrastructure.reports import SqlReportRepository
 from azs.infrastructure.requests import SqlAlchemyRequestRepository
 from azs.infrastructure.stations import SqlAlchemyStationRepository
 from azs.presentation.access import access_router, principal_dependency
@@ -37,6 +39,7 @@ from azs.presentation.assignments import assignment_router
 from azs.presentation.equipment import equipment_router
 from azs.presentation.maintenance import maintenance_router
 from azs.presentation.organization import organization_router
+from azs.presentation.reports import report_router
 from azs.presentation.requests import request_router
 from azs.presentation.stations import station_router
 
@@ -145,6 +148,7 @@ def create_app(settings: Settings | None = None, probe: DatabaseProbe | None = N
     current_principal = principal_dependency(authenticate)
     app.include_router(access_router(current_principal))
     if engine is not None:
+        app.include_router(report_router(ReadReports(SqlReportRepository(engine, zone)), current_principal))
         app.include_router(equipment_router(
             RegisterEquipment(SqlEquipmentRepository(engine)), current_principal
         ))

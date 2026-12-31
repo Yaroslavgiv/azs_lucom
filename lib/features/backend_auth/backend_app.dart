@@ -16,6 +16,7 @@ import '../../core/models/backend_organization.dart';
 import 'organization_panel.dart';
 import 'station_editor.dart';
 import 'maintenance_view.dart';
+import 'report_view.dart';
 import 'administration_screen.dart';
 import 'web_overview.dart';
 
@@ -270,6 +271,22 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
     if (mounted) await _execute(session.refreshProfile);
   }
 
+  Future<void> _openReports(BackendProfile profile) async {
+    final session = ref.read(backendSessionProvider);
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ReportView(
+          session: session,
+          profile: profile,
+          managementId: _managementId,
+          departmentId: _departmentId,
+          crewId: _crewId,
+        ),
+      ),
+    );
+    if (mounted) await _execute(session.refreshProfile);
+  }
+
   Future<void> _openAdministration(BackendProfile profile) async {
     final session = ref.read(backendSessionProvider);
     await Navigator.of(context).push(
@@ -313,6 +330,18 @@ class _BackendProfileScreenState extends ConsumerState<BackendProfileScreen>
                   const Text('Сервер подтвердил доступ к профилю.'),
                   if (ref.read(backendSessionProvider).outbox case final queue?)
                     _DeliverySummary(queue),
+                  if (profile.role == 'manager' &&
+                      profile.permissions.containsAll({
+                        'organization.read',
+                        'station.read',
+                      }) &&
+                      (profile.permissions.contains('request.read') ||
+                          profile.permissions.contains('equipment.read')))
+                    OutlinedButton.icon(
+                      onPressed: () => _openReports(profile),
+                      icon: const Icon(Icons.assessment_outlined),
+                      label: const Text('Отчёты'),
+                    ),
                   if (profile.permissions.contains('maintenance.read'))
                     OutlinedButton.icon(
                       onPressed: () => _openMaintenance(profile),
