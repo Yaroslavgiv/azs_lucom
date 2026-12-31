@@ -1,399 +1,132 @@
-import 'dart:io';
+import 'dart:ui' show Rect;
 
 import 'package:excel/excel.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:flutter/foundation.dart';
 import 'package:share_plus/share_plus.dart';
 
-import '../constants.dart';
-import '../database/app_database.dart';
-import 'sync_change_publisher.dart';
+import '../models/backend_report.dart';
 
+/// Exports an already checked server page. No access to local application data.
 class ExportService {
-  ExportService(this._db, {SyncChangePublisher? sync}) : _sync = sync;
+  static const _mime =
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  static String filename(ReportKind kind) =>
+      kind == ReportKind.requests ? 'заявки.xlsx' : 'оборудование.xlsx';
 
-  final AppDatabase _db;
-  final SyncChangePublisher? _sync;
+  static Uint8List encode(ReportPage page) {
+    final book = Excel.createExcel();
+    final kind = page.query.kind;
+    book.rename(book.getDefaultSheet()!, kind.label);
+    final sheet = book[kind.label];
+    void append(Sheet target, List<String> values) {
+      target.appendRow(values.map(TextCellValue.new).toList());
+    }
 
-  String _currentMonth() {
-    final n = DateTime.now();
-    return '${n.year}-${n.month.toString().padLeft(2, '0')}';
-  }
-
-  String _today() {
-    final n = DateTime.now();
-    return '${n.year}-${n.month.toString().padLeft(2, '0')}-${n.day.toString().padLeft(2, '0')}';
-  }
-
-  Future<void> shareRequests() async {
-    final rows = await _db.db.rawQuery('''
-      SELECT s.region, r.station_number, r.type, r.request_type, r.description, r.date_created
-      FROM requests r
-      JOIN stations s ON s.number = r.station_number
-      WHERE r.status = 'open' AND s.region IN ('novgorod', 'spb')
-      ORDER BY s.region, r.station_number, r.date_created
-    ''');
-    await _shareExcel(
-      filename: 'заявки.xlsx',
-      sheetName: 'Заявки',
-      headers: [
+    void row(List<String> cells) => append(sheet, cells);
+    if (page.items.isEmpty) {
+      row(['Сообщение']);
+      row(['Нет записей по заданным фильтрам']);
+    } else if (kind == ReportKind.requests) {
+      row([
         'region',
         'station_number',
         'type',
         'request_type',
         'description',
         'date_created',
-      ],
-      rows: rows.isEmpty
-          ? [
-              {'Сообщение': 'Нет открытых заявок'},
-            ]
-          : rows,
-    );
-  }
-
-  Future<void> shareMaintenance() async {
-    final month = _currentMonth();
-    final rows = await _db.db.rawQuery(
-      '''
-      SELECT s.region, s.number AS station_number, s.name, s.address,
-        CASE WHEN m.status = 'done' THEN 'выполнено ' || m.month ELSE 'не выполнено' END AS status,
-        m.date_done
-      FROM stations s
-      LEFT JOIN maintenance m ON s.number = m.station_number AND m.month = ?
-      WHERE s.region IN ('novgorod', 'spb')
-      ORDER BY s.region, s.number
-    ''',
-      [month],
-    );
-    await _shareExcel(
-      filename: 'ТО.xlsx',
-      sheetName: 'ТО',
-      headers: [
-        'region',
-        'station_number',
-        'name',
-        'address',
-        'status',
-        'date_done',
-      ],
-      rows: rows.isEmpty
-          ? [
-              {'Сообщение': 'Нет данных по ТО'},
-            ]
-          : rows,
-    );
-  }
-
-  /// Все оборудование по всем станциям, сгруппировано по станциям.
-  Future<void> shareEquipment() async {
-    final rows = await _db.db.rawQuery('''
-      SELECT s.region, s.number AS station_number, s.name, s.address,
-        e.category, e.description
-      FROM station_equipment e
-      JOIN stations s ON s.number = e.station_number
-      WHERE s.region IN ('novgorod', 'spb')
-      ORDER BY s.region, CAST(s.number AS INTEGER), e.category, e.id
-    ''');
-
-    final grouped = _groupEquipmentByStation(rows);
-    await _shareGroupedExcel(
-      filename: 'оборудование.xlsx',
-      sheetName: 'Оборудование',
-      headers: ['Категория', 'Описание'],
-      groups: grouped,
-      emptyMessage: 'Нет оборудования',
-    );
-  }
-
-  /// Полная выгрузка заявок с заказом оборудования по региону.
-  Future<void> shareEquipmentOrders(String region) async {
-    final rows = await _queryEquipmentOrderRequests(region);
-    final grouped = _groupRequestsByStation(rows);
-    final exportDate = _today();
-    final regionLabel = _regionLabel(region);
-
-    await _shareGroupedExcel(
-      filename: 'заказ_оборудования_$regionLabel.xlsx',
-      sheetName: 'Заказ оборудования',
-      headers: ['Дата создания', 'Описание'],
-      groups: grouped,
-      emptyMessage: 'Нет заявок с заказом оборудования',
-      subtitle: 'Дата выгрузки: $exportDate',
-    );
-
-    if (rows.isNotEmpty) {
-      await _recordEquipmentOrderExport(region, exportDate, rows);
-    }
-  }
-
-  /// Свежие заявки с заказом оборудования с даты последней выгрузки.
-  Future<void> shareFreshEquipmentOrders(String region) async {
-    final lastExportDate = await _db.getMeta(
-      equipmentOrdersExportDateMetaKey(region),
-    );
-    final rows = await _queryEquipmentOrderRequests(
-      region,
-      sinceDate: lastExportDate,
-    );
-    final grouped = _groupRequestsByStation(rows);
-    final regionLabel = _regionLabel(region);
-    final subtitle = lastExportDate != null
-        ? 'С даты последней выгрузки: $lastExportDate'
-        : 'Полная выгрузка ещё не выполнялась — показаны все открытые заявки';
-
-    await _shareGroupedExcel(
-      filename: 'свежие_заказы_оборудования_$regionLabel.xlsx',
-      sheetName: 'Свежие заявки',
-      headers: ['Дата создания', 'Описание'],
-      groups: grouped,
-      emptyMessage: 'Нет свежих заявок с заказом оборудования',
-      subtitle: subtitle,
-    );
-  }
-
-  Future<List<Map<String, Object?>>> _queryEquipmentOrderRequests(
-    String region, {
-    String? sinceDate,
-  }) async {
-    final args = <Object>[requestTypeEquipmentOrder, region];
-    var dateFilter = '';
-    if (sinceDate != null) {
-      dateFilter = 'AND r.date_created > ?';
-      args.add(sinceDate);
-    }
-
-    return _db.db.rawQuery('''
-      SELECT r.id, s.number AS station_number, s.name, s.address,
-        r.description, r.date_created
-      FROM requests r
-      JOIN stations s ON s.number = r.station_number
-      WHERE r.status = 'open'
-        AND r.request_type = ?
-        AND s.region = ?
-        $dateFilter
-      ORDER BY CAST(s.number AS INTEGER), r.date_created, r.id
-    ''', args);
-  }
-
-  Future<void> _recordEquipmentOrderExport(
-    String region,
-    String exportDate,
-    List<Map<String, Object?>> rows,
-  ) async {
-    final sync = _sync;
-    for (final row in rows) {
-      final id = await _db.db.insert('equipment_order_exports', {
-        'region': region,
-        'export_date': exportDate,
-        'request_id': row['id'],
-      });
-      if (sync != null) {
-        await sync.publishUpsertPayload(
-          entity: SyncEntity.equipmentOrderExports,
-          localPk: '$id',
-          payload: {
-            'region': region,
-            'export_date': exportDate,
-            'request_id': row['id'],
-          },
-        );
+        'Статус',
+        'Исполнитель',
+        'Критическая',
+        'Срок (UTC)',
+        'ID заявки',
+        'ID АЗС',
+        'Версия',
+      ]);
+      for (final item in page.items) {
+        // No independently defined legacy "type" in the API.
+        row([
+          item.regionCode,
+          item.number,
+          '',
+          item.category,
+          item.description,
+          item.recordedAt.toIso8601String(),
+          item.statusLabel,
+          item.assigneeName ?? '',
+          item.critical ? 'Да' : 'Нет',
+          item.dueAt?.toIso8601String() ?? '',
+          item.id,
+          item.stationId,
+          '${item.version}',
+        ]);
       }
-    }
-    await _db.setMeta(equipmentOrdersExportDateMetaKey(region), exportDate);
-  }
-
-  List<_ExportGroup> _groupEquipmentByStation(List<Map<String, Object?>> rows) {
-    final groups = <_ExportGroup>[];
-    String? currentStation;
-    _ExportGroup? currentGroup;
-
-    for (final row in rows) {
-      final stationKey = '${row['station_number']}|${row['name']}';
-      if (stationKey != currentStation) {
-        currentStation = stationKey;
-        currentGroup = _ExportGroup(
-          title: '№ ${row['station_number']} — ${row['name']}',
-          subtitle:
-              '${_regionLabel(row['region'] as String?)}, ${row['address']}',
-        );
-        groups.add(currentGroup);
-      }
-      currentGroup!.items.add({
-        'Категория': row['category'],
-        'Описание': row['description'],
-      });
-    }
-    return groups;
-  }
-
-  List<_ExportGroup> _groupRequestsByStation(List<Map<String, Object?>> rows) {
-    final groups = <_ExportGroup>[];
-    String? currentStation;
-    _ExportGroup? currentGroup;
-
-    for (final row in rows) {
-      final stationKey = '${row['station_number']}|${row['name']}';
-      if (stationKey != currentStation) {
-        currentStation = stationKey;
-        currentGroup = _ExportGroup(
-          title: '№ ${row['station_number']} — ${row['name']}',
-          subtitle: row['address']?.toString() ?? '',
-        );
-        groups.add(currentGroup);
-      }
-      currentGroup!.items.add({
-        'Дата создания': row['date_created'],
-        'Описание': row['description'],
-      });
-    }
-    return groups;
-  }
-
-  String _regionLabel(String? region) {
-    switch (region) {
-      case regionSpb:
-        return regionLabelSpb;
-      case regionNovgorod:
-        return regionLabelNovgorod;
-      default:
-        return region ?? '';
-    }
-  }
-
-  Future<void> _shareGroupedExcel({
-    required String filename,
-    required String sheetName,
-    required List<String> headers,
-    required List<_ExportGroup> groups,
-    required String emptyMessage,
-    String? subtitle,
-  }) async {
-    if (groups.isEmpty) {
-      await _shareExcel(
-        filename: filename,
-        sheetName: sheetName,
-        headers: ['Сообщение'],
-        rows: [
-          {'Сообщение': emptyMessage},
-        ],
-      );
-      return;
-    }
-
-    final excel = Excel.createExcel();
-    final defaultSheet = excel.getDefaultSheet();
-    if (defaultSheet != null) excel.delete(defaultSheet);
-    final sheet = excel[sheetName];
-
-    var rowIndex = 0;
-    if (subtitle != null) {
-      sheet
-          .cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIndex))
-          .value = TextCellValue(
-        subtitle,
-      );
-      rowIndex++;
-      rowIndex++;
-    }
-
-    for (var g = 0; g < groups.length; g++) {
-      final group = groups[g];
-      sheet
-          .cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIndex))
-          .value = TextCellValue(
-        group.title,
-      );
-      if (group.subtitle.isNotEmpty) {
-        sheet
-            .cell(
-              CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIndex),
-            )
-            .value = TextCellValue(
-          group.subtitle,
-        );
-      }
-      rowIndex++;
-
-      for (var c = 0; c < headers.length; c++) {
-        sheet
-            .cell(
-              CellIndex.indexByColumnRow(columnIndex: c, rowIndex: rowIndex),
-            )
-            .value = TextCellValue(
-          headers[c],
-        );
-      }
-      rowIndex++;
-
-      for (final item in group.items) {
-        for (var c = 0; c < headers.length; c++) {
-          final v = item[headers[c]];
-          sheet
-              .cell(
-                CellIndex.indexByColumnRow(columnIndex: c, rowIndex: rowIndex),
-              )
-              .value = TextCellValue(
-            v?.toString() ?? '',
-          );
+    } else {
+      String? last;
+      for (final item in page.items) {
+        if (last != item.stationId) {
+          row(['№ ${item.number} — ${item.name}']);
+          row([
+            [item.regionName, ?item.address].join(', '),
+          ]);
+          row([
+            'Категория',
+            'Описание',
+            'Количество',
+            'Серийный номер',
+            'Состояние',
+            'Изменено (UTC)',
+            'ID оборудования',
+            'ID АЗС',
+            'Версия',
+          ]);
+          last = item.stationId;
         }
-        rowIndex++;
-      }
-
-      if (g < groups.length - 1) rowIndex++;
-    }
-
-    await _writeAndShare(excel, filename);
-  }
-
-  Future<void> _shareExcel({
-    required String filename,
-    required String sheetName,
-    required List<String> headers,
-    required List<Map<String, Object?>> rows,
-  }) async {
-    final excel = Excel.createExcel();
-    final defaultSheet = excel.getDefaultSheet();
-    if (defaultSheet != null) excel.delete(defaultSheet);
-    final sheet = excel[sheetName];
-
-    final keys = rows.first.keys.toList();
-    for (var c = 0; c < keys.length; c++) {
-      sheet
-          .cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: 0))
-          .value = TextCellValue(
-        keys[c].toString(),
-      );
-    }
-    for (var r = 0; r < rows.length; r++) {
-      final row = rows[r];
-      for (var c = 0; c < keys.length; c++) {
-        final v = row[keys[c]];
-        sheet
-            .cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: r + 1))
-            .value = TextCellValue(
-          v?.toString() ?? '',
-        );
+        row([
+          item.category,
+          item.description,
+          '${item.quantity}',
+          item.serialNumber ?? '',
+          item.condition ?? '',
+          item.recordedAt.toIso8601String(),
+          item.id,
+          item.stationId,
+          '${item.version}',
+        ]);
       }
     }
-
-    await _writeAndShare(excel, filename);
+    for (var i = 0; i < sheet.maxColumns; i++) {
+      sheet.setColumnWidth(i, i == 4 || i == 0 ? 48 : 30);
+    }
+    final info = book['Параметры'];
+    info.setColumnWidth(0, 36);
+    info.setColumnWidth(1, 44);
+    append(info, [
+      'Данные проверены по API (UTC)',
+      page.checkedAt.toIso8601String(),
+    ]);
+    append(info, [
+      'Файл сформирован (UTC)',
+      DateTime.now().toUtc().toIso8601String(),
+    ]);
+    append(info, ['Часовой пояс периода', page.timezone]);
+    append(info, [
+      'Период по дате',
+      kind == ReportKind.requests ? 'Создание заявки' : 'Изменение карточки',
+    ]);
+    append(info, ['Записей в файле', '${page.items.length}']);
+    append(info, ['Всего по фильтрам', '${page.total}']);
+    for (final filter in page.query.params().entries) {
+      append(info, [filter.key, filter.value]);
+    }
+    return Uint8List.fromList(book.encode()!);
   }
 
-  Future<void> _writeAndShare(Excel excel, String filename) async {
-    final bytes = excel.encode();
-    if (bytes == null) return;
-
-    final dir = await getTemporaryDirectory();
-    final path = '${dir.path}/$filename';
-    await File(path).writeAsBytes(bytes);
-    await Share.shareXFiles([XFile(path)], text: filename);
+  static Future<void> share(ReportPage page, Rect origin) async {
+    final name = filename(page.query.kind);
+    await Share.shareXFiles(
+      [XFile.fromData(encode(page), mimeType: _mime, name: name)],
+      fileNameOverrides: [name],
+      sharePositionOrigin: origin,
+    );
   }
-}
-
-class _ExportGroup {
-  _ExportGroup({required this.title, this.subtitle = ''});
-
-  final String title;
-  final String subtitle;
-  final List<Map<String, Object?>> items = [];
 }

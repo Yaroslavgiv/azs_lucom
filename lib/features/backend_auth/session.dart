@@ -11,6 +11,7 @@ import '../../core/models/backend_station.dart';
 import '../../core/models/backend_request.dart';
 import '../../core/models/backend_maintenance.dart';
 import '../../core/models/backend_equipment.dart';
+import '../../core/models/backend_report.dart';
 
 abstract interface class IdentitySession {
   Future<TokenResponse> signIn({required bool mfa});
@@ -388,6 +389,9 @@ class BackendSession {
       if (_queue == queue) queue.storageError.value = true;
     }
   }
+
+  Future<ReportPage> fetchReport(ReportQuery query) =>
+      _authorized((token) => _api.fetchReport(token, query));
 
   Future<ResultPage<RequestData>> fetchRequests(String stationId, int offset) =>
       _authorized((token) => _api.fetchRequests(token, stationId, offset));
